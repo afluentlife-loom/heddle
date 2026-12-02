@@ -91,8 +91,11 @@ W3C's conformance tests (QT3; XSLT 3.0's `regex`, `regex-syntax` and
 
 ## Contributing
 
-Issues and pull requests from outside: not decided yet; until they are,
-please do not open pull requests (as cl-xml-vocabularies' CONTRIBUTING.md).
+Issues are welcome: a bug report is most useful with a minimal failing
+case (what you ran, the input, the expected and the actual output, your SBCL
+version and platform). Pull requests are not accepted for now; the reason is
+in cl-xml-vocabularies' CONTRIBUTING.md, as is how security problems are
+reported (its SECURITY.md).
 
 ## License
 
