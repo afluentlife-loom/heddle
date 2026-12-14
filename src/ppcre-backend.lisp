@@ -48,6 +48,18 @@
                            (write-string name out)
                            (when (and (< i len) (char= (char pattern i) #\}))
                              (write-char #\} out) (incf i)))))
+                      ;; A back-reference outside a class. Its digits are 0
+                      ;; to 9 (ASCII-DIGIT-VALUE), but cl-ppcre reads a
+                      ;; back-reference's digits with DIGIT-CHAR-P, which
+                      ;; takes every Unicode decimal digit: `\1٣' would be
+                      ;; its `\13'. heddle's parser has read it as `\1' then
+                      ;; "٣", so an empty group keeps the ٣ out (plan-1052).
+                      ((and (not in-class) (ascii-digit-value next))
+                       (write-char ch out) (write-char next out) (incf i 2)
+                       (loop while (and (< i len) (ascii-digit-value (char pattern i)))
+                             do (write-char (char pattern i) out) (incf i))
+                       (when (and (< i len) (digit-char-p (char pattern i)))
+                         (write-string "(?:)" out)))
                       (t (write-char ch out) (write-char next out) (incf i 2)))))
                  ((and (char= ch #\[) (not in-class))
                   (setf in-class t) (write-char ch out) (incf i))

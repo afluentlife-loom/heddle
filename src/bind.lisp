@@ -351,13 +351,12 @@
 
 ;;; ------------------------------------------------------------------ byte ranges
 
-(defun %char-offset->byte (buffer start chars)
-  "The byte index CHARS characters after byte START of the UTF-8 BUFFER."
-  (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum start chars))
-  (let ((i start))
-    (declare (type fixnum i))
-    (dotimes (k chars i)
-      (incf i (nth-value 1 (%utf8-char-at buffer i))))))
+(defun %char-offset->byte (buffer start end chars)
+  "The byte index CHARS characters after byte START of the UTF-8
+   BUFFER[START, END), the characters as the decoder reads them
+   (%UTF8-OCTET-AFTER), ill-formed octets too."
+  (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum start end chars))
+  (%utf8-octet-after buffer start end chars))
 
 (defun %range-captures (compiled buffer start end)
   "When COMPILED matches the WHOLE of the UTF-8 BUFFER[START, END), its
@@ -379,18 +378,23 @@
                     when g
                       do (if ascii
                              (setf (car g) (+ start (car g)) (cdr g) (+ start (cdr g)))
-                             (setf (car g) (%char-offset->byte buffer start (car g))
-                                   (cdr g) (%char-offset->byte buffer start (cdr g)))))
+                             (setf (car g) (%char-offset->byte buffer start end (car g))
+                                   (cdr g) (%char-offset->byte buffer start end (cdr g)))))
               groups))))))
 
 (defun %check-names-are-slots (macro table class-name)
   "Refuse unless TABLE's names are exactly CLASS-NAME's slot names (EQ), read
-   through the MOP — the capture-to-slot claim of N10, checked at expansion."
+   through the MOP — the capture-to-slot claim of N10, checked at expansion.
+   A class is finalized only when it is not yet: a structure class is from
+   its definition, and Clozure CL has no FINALIZE-INHERITANCE method for one
+   (SBCL's does nothing), so asking it there stopped every :SLOTS-OF
+   naming a structure."
   (let ((class (find-class class-name nil)))
     (unless class
       (%binding-error macro nil (capture-table-names table) ":slots-of ~s names no class" class-name))
-    (sb-mop:finalize-inheritance class)
-    (let ((slots (mapcar #'sb-mop:slot-definition-name (sb-mop:class-slots class)))
+    (unless (host:class-finalized-p class)
+      (host:finalize-inheritance class))
+    (let ((slots (mapcar #'host:slot-definition-name (host:class-slots class)))
           (names (capture-table-names table)))
       (unless (and (subsetp names slots :test #'eq) (subsetp slots names :test #'eq))
         (%binding-error macro nil names "the pattern's names are not ~s's slot names ~s" class-name slots)))))

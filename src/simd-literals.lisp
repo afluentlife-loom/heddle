@@ -273,7 +273,7 @@
 (defun %make-octet-set (strings)
   "An OCTET-SET of STRINGS' UTF-8 octets, in their order: %MAKE-LITERAL-SET
    over octets, read at %OS-OFFSETS."
-  (let* ((lits (map 'simple-vector (lambda (s) (sb-ext:string-to-octets s :external-format :utf-8)) strings))
+  (let* ((lits (map 'simple-vector (lambda (s) (host:string-to-octets s :external-format :utf-8)) strings))
          (offsets (%os-offsets lits))
          (width (length offsets))
          (lo (coerce (loop repeat 3 collect (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0))
@@ -305,15 +305,20 @@
 
 (defun %ls-octet-set (ls)
   "LS's literals as an OCTET-SET, made the first time octets are searched
-   and published whole. Two threads may both make it: equal sets, either
-   kept."
+   and published whole, or NIL when one holds U+FFFD, which ill-formed
+   octets read as too, so its octets are not the only place it stands
+   (%OCTET-SAFE-LITERAL-P). Two threads may both make it: equal sets,
+   either kept."
   (declare (type literal-set ls))
   (let ((os (ls-octets ls)))
-    (if (octet-set-p os)
-        os
-        (let ((made (%make-octet-set (coerce (ls-lits ls) 'list))))
-          (sb-thread:barrier (:write))
-          (setf (ls-octets ls) made)))))
+    (cond ((octet-set-p os) os)
+          ((eq os :unsafe) nil)
+          ((notevery #'%octet-safe-literal-p (ls-lits ls))
+           (setf (ls-octets ls) :unsafe)
+           nil)
+          (t (let ((made (%make-octet-set (coerce (ls-lits ls) 'list))))
+               (host:barrier (:write))
+               (setf (ls-octets ls) made))))))
 
 (declaim (inline %os-verify))
 

@@ -165,7 +165,7 @@
     (let ((name (format nil "~A::~A" package primitive)))
       (unless (member name *simd-loads-missing* :test #'string=)
         (push name *simd-loads-missing*)
-        (sb-int:style-warn "heddle: this sb-simd has no ~A, so those loads go ~
+        (host:style-warn "heddle: this sb-simd has no ~A, so those loads go ~
                             through ~A and its bounds check: the searches are ~
                             right and slower by a quarter to a half ~
                             (simd-load.lisp)."
@@ -203,9 +203,9 @@
            ;; asked for: every load checked, to try the guards
            `(,(find-symbol checked pk) ,vector ,index))
           ;; the compiler knows a function of that name: the VOP
-          ((and raw (sb-int:info :function :info raw))
+          ((and raw (host:compiler-knows-function-p raw))
            ;; INDEX is within VECTOR, the caller's guards say
-           `(,raw ,vector (sb-ext:truly-the sb-int:index ,index) 0))
+           `(,raw ,vector (host:truly-the host:index ,index) 0))
           (t (%simd-load-missing package primitive checked)
              `(,(find-symbol checked pk) ,vector ,index)))))
 

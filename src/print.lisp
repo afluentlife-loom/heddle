@@ -5,7 +5,7 @@
 ;;;; DFA's and the one-pass machine's likewise, and an NFA's loops point
 ;;;; back. A structure prints every slot by default, and with
 ;;;; *PRINT-CIRCLE* NIL (the default) the printer follows a cycle until
-;;;; the control stack runs out. On the Intel gate (2026-10-10) a QT3 case
+;;;; the control stack runs out. On the x86-64 Intel Mac gate (2026-10-10) a QT3 case
 ;;;; signalled a TYPE-ERROR whose message held a COMPILED-THOMPSON-REGEX;
 ;;;; printing it exhausted the stack and left the image faulting. Any error
 ;;;; message, log line or REPL result that holds a regex could do the same,

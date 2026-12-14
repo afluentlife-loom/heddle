@@ -136,8 +136,11 @@
           (cond ((characterp m) (push m chars))
                 ((and (consp m) (characterp (car m)) (characterp (cdr m))
                       (<= 0 (- (char-code (cdr m)) (char-code (car m))) +prefilter-max-class-range+))
+                 ;; a code with no character (a surrogate, on CCL) cannot
+                 ;; begin a match: none is pushed
                  (loop for code from (char-code (car m)) to (char-code (cdr m))
-                       do (push (code-char code) chars)))
+                       for char = (code-char code)
+                       when char do (push char chars)))
                 (t (return :any)))))))
 
 (defun %ast-first-chars (node)

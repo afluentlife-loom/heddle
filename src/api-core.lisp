@@ -54,24 +54,45 @@
     better overrides it. That ordering is deliberate — the API should
     not wait on the optimisation."))
 
+(defun %range-error (buffer start end)
+  "The TYPE-ERROR %CHECK-RANGE signals: for BUFFER not a vector, START or
+   END not a fixnum, or either outside [0, BUFFER's length]."
+  (check-type buffer vector)
+  (check-type start fixnum)
+  (check-type end fixnum)
+  (let ((length (length buffer)))
+    (unless (<= 0 start length)
+      (error 'type-error :datum start :expected-type `(integer 0 ,length)))
+    (unless (<= 0 end length)
+      (error 'type-error :datum end :expected-type `(integer 0 ,length))))
+  (values))
+
+;; The range entry's arguments, checked in standard code: SBCL treats a type
+;; declaration as an assertion and so refused bad bounds deeper down, by
+;; luck of where they were declared; CCL does not, and read on (a float
+;; bound accepted, an index past the end another condition's class).
+(declaim (inline %check-range))
+
+(defun %check-range (buffer start end)
+  "Signal a TYPE-ERROR unless BUFFER is a vector and START and END are
+   fixnums each within [0, BUFFER's length]: the range entry's contract
+   (XPATH-REGEX-MATCH-RANGE-P), the same on every implementation. START
+   past END is no error: an empty range, which matches nothing. Inline,
+   the test only; the error is %RANGE-ERROR's, out of line."
+  (unless (and (typep start 'fixnum) (typep end 'fixnum) (vectorp buffer)
+               (<= 0 start (length buffer)) (<= 0 end (length buffer)))
+    (%range-error buffer start end))
+  (values))
+
 (defmethod xpath-regex-match-range-p (compiled-regex buffer start end)
-  ;; ONE allocation. The first cut did SUBSEQ then COERCE then
-  ;; OCTETS-TO-STRING — three — which made the range entry measure
-  ;; SLOWER than the string build it exists to replace (350 ns against
-  ;; 290 on :pcre2). OCTETS-TO-STRING takes :START and :END.
-  ;; OCTETS-TO-STRING takes only an octet-typed vector, so a generic one
-  ;; (VECTOR T holding octets, which the :THOMPSON override decodes) is
-  ;; copied first: a TYPE-ERROR on :NATIVE's back-references otherwise.
-  (if (typep buffer '(vector (unsigned-byte 8)))
-      (xpath-regex-match-p
-       compiled-regex
-       (sb-ext:octets-to-string buffer :start start :end end
-                                       :external-format :utf-8))
-      (let ((octets (make-array (- end start) :element-type '(unsigned-byte 8))))
-        (replace octets buffer :start2 start :end2 end)
-        (xpath-regex-match-p
-         compiled-regex
-         (sb-ext:octets-to-string octets :external-format :utf-8)))))
+  ;; The octets made a string by heddle's own decoder (%UTF8-STRING,
+  ;; charset.lisp), not the host's: SBCL's OCTETS-TO-STRING signals on
+  ;; ill-formed UTF-8 and CCL's substitutes U+FFFD by another rule, so
+  ;; every backend but :thompson answered differently on each
+  ;; (plan-1010). One U+FFFD per maximal subpart, everywhere. Any vector
+  ;; of octets is read as it lies, so no copy is made first.
+  (%check-range buffer start end)
+  (xpath-regex-match-p compiled-regex (%utf8-string buffer start end)))
 
 (defgeneric xpath-regex-reads-octets-p (compiled-regex)
   (:documentation
@@ -142,33 +163,29 @@
     it each time."))
 
 (defmethod xpath-regex-scan-range (compiled-regex buffer start end &key (from start))
-  ;; a copy of the range, as an octet vector whatever BUFFER is (see the
-  ;; range entry's default); positions in it and in its string are
-  ;; counted from START
-  (let ((octets (make-array (- end start) :element-type '(unsigned-byte 8))))
-    (replace octets buffer :start2 start :end2 end)
-    (let* ((string (sb-ext:octets-to-string octets :external-format :utf-8))
-           (match (xpath-regex-scan
-                   compiled-regex string
-                   ;; the characters before FROM
-                   :start (length (sb-ext:octets-to-string octets :end (- from start)
-                                                                  :external-format :utf-8)))))
-      (when match
-        (flet ((octet-index (char-index)
-                 (+ start (length (sb-ext:string-to-octets string :end char-index
-                                                                  :external-format :utf-8)))))
-          (values (octet-index (match-result-start match))
-                  (octet-index (match-result-end match))))))))
+  ;; the range decoded by heddle's own decoder (see the range entry's
+  ;; default), FROM made a character index and the match's places made
+  ;; octet indexes again by the same decoder's widths, ill-formed octets
+  ;; too (%UTF8-CHAR-COUNT, %UTF8-OCTET-AFTER)
+  (%check-range buffer start end)
+  (unless (and (typep from 'fixnum) (<= start from end))
+    (error 'type-error :datum from :expected-type `(integer ,start ,end)))
+  (let* ((string (%utf8-string buffer start end))
+         (match (xpath-regex-scan compiled-regex string
+                                  :start (%utf8-char-count buffer start from end))))
+    (when match
+      (let ((s (%utf8-octet-after buffer start end (match-result-start match))))
+        (values s (%utf8-octet-after buffer s end (- (match-result-end match)
+                                                     (match-result-start match))))))))
 
 (defun %after-empty-match (buffer e end)
   "Where a scan of the UTF-8 octets BUFFER[.., END) goes on from after an
-   empty match at E: past the character there, counted by its lead octet as
-   the decoder counts it, or past END when E is the end."
+   empty match at E: past the character there, as the decoder reads it
+   (%UTF8-CHAR-AT*, ill-formed octets too), or past END when E is the end."
   (declare (type fixnum e end))
   (if (>= e end)
       (1+ end)
-      (+ e (let ((b (aref buffer e)))
-             (cond ((< b #x80) 1) ((< b #xE0) 2) ((< b #xF0) 3) (t 4))))))
+      (+ e (the fixnum (nth-value 1 (%utf8-char-at* buffer e end))))))
 
 (defgeneric xpath-regex-map-range (function compiled-regex buffer start end)
   (:documentation

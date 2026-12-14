@@ -267,18 +267,19 @@
   "Per Unicode plane, a (SIMPLE-ARRAY (UNSIGNED-BYTE 8) (65536)) of category
    IDs once built, or :UNAVAILABLE.")
 
-(defvar *category-planes-lock* (sb-thread:make-mutex :name "heddle category planes"))
+(defvar *category-planes-lock* (host:make-mutex :name "heddle category planes"))
 
 (defun %category-plane (plane)
   "Plane PLANE's ID table, built on first use."
   (or (svref *category-planes* plane)
-      (sb-thread:with-mutex (*category-planes-lock*)
+      (host:with-mutex (*category-planes-lock*)
         (or (svref *category-planes* plane)
             (let ((table (make-array #x10000 :element-type '(unsigned-byte 8)))
                   (base (* plane #x10000))
                   (last-name nil) (last-id 0))
               (dotimes (offset #x10000)
-                (let ((name (cl-unicode:general-category (code-char (+ base offset)))))
+                ;; asked by code point: CCL has no character for a surrogate
+                (let ((name (cl-unicode:general-category (+ base offset))))
                   ;; the same string object for a category each time: a run of
                   ;; one category costs one comparison
                   (unless (eq name last-name)
@@ -287,7 +288,7 @@
                                       (return-from %category-plane
                                         (setf (svref *category-planes* plane) :unavailable)))))
                   (setf (aref table offset) last-id)))
-              (sb-thread:barrier (:write))
+              (host:barrier (:write))
               (setf (svref *category-planes* plane) table))))))
 
 (declaim (inline %category-id))
@@ -344,7 +345,7 @@
 ;;; per compile, a test cost a closure and a table, and the cold QT3 sets
 ;;; compile thousands of patterns.
 
-(defvar *class-tests* (make-hash-table :test 'equal :synchronized t)
+(defvar *class-tests* (host:make-hash-table* :test 'equal :synchronized t)
   "(kind name negated) → the shared test.")
 
 (defmacro %shared-test (key &body build)
@@ -517,7 +518,9 @@
   (let ((provider *case-fold-provider*))
     (if provider
         (let ((folded (gethash (char-code char) (the hash-table (funcall (the function provider))))))
-          (if folded (code-char folded) char))
+          ;; a fold to a code with no character (a surrogate, on CCL)
+          ;; leaves CHAR
+          (or (and folded (code-char folded)) char))
         (cl-unicode:lowercase-mapping char))))
 
 (defun char-equal-case-fold (a b)
@@ -541,11 +544,11 @@
 (defvar *scanned-charsets* (make-hash-table :test 'equal)
   "A property name answered by HAS-PROPERTY → the charset of that predicate.")
 
-(defvar *charset-lock* (sb-thread:make-mutex :name "heddle unicode charsets"))
+(defvar *charset-lock* (host:make-mutex :name "heddle unicode charsets"))
 
 (defun %category-charsets ()
   (or *category-charsets*
-      (sb-thread:with-mutex (*charset-lock*)
+      (host:with-mutex (*charset-lock*)
         (or *category-charsets*
             ;; Runs are found by the NAME OBJECT, which GENERAL-CATEGORY
             ;; returns the same for a category each time: one key per run, not
@@ -559,7 +562,8 @@
                          (push (cons run-start end) (gethash run-key pairs))
                          (push (cons run-start end) (gethash (subseq run-key 0 1) pairs)))))
                 (dotimes (code +code-point-limit+)
-                  (let ((name (cl-unicode:general-category (code-char code))))
+                  ;; asked by code point: CCL has no character for a surrogate
+                  (let ((name (cl-unicode:general-category code)))
                     (unless (eq name run-name)
                       (let ((key (string-upcase name)))
                         (unless (equal key run-key)

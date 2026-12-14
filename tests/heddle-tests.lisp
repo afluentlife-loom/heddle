@@ -9,6 +9,10 @@
 
 (defpackage #:heddle-tests
   (:use #:cl)
+  ;; what the tests ask of their implementation beyond the standard (a
+  ;; seeded random state, a timeout, bytes consed, octets, encapsulation)
+  ;; is heddle's host layer's, as src/'s is (docs/host-layer.md, "The tests")
+  (:local-nicknames (#:host #:heddle/host))
   (:export #:run))
 
 (in-package #:heddle-tests)
@@ -173,7 +177,7 @@
     (dolist (p '("(?:(a)|(a))\\2" "(?:(ab)|(ab))\\2\\2" "(?:x(a)|x(a))\\2" "(?:(a)|b(a))\\2x?"))
       (check (format nil "delegation keeps the backtracker's answer: ~a" p) t
              (agree-p p '("aa" "aba" "abababab" "xaa" "ab" ""))))
-    (let ((state (sb-ext:seed-random-state 7)) (bad 0))
+    (let ((state (host:seed-random-state 7)) (bad 0))
       (flet ((pick (l) (nth (random (length l) state) l)))
         (dotimes (i 300)
           (let ((p (format nil "(~a)~a~a\\1~a" (pick '("a" "." "[ab]" "a|b")) (pick '("" "a{2}" "(?:ab)" "b?"))
@@ -187,10 +191,10 @@
           (s (concatenate 'string "xx" (make-string 40 :initial-element #\a) "y"))
           (t0 (get-internal-real-time)))
       (check "a catastrophic tail stays linear when delegated (< 0.5 s)" t
-             (handler-case (sb-ext:with-timeout 3
+             (handler-case (host:with-timeout 3
                              (heddle:xpath-regex-match-p cr s)
                              (< (- (get-internal-real-time) t0) (* 0.5 internal-time-units-per-second)))
-               (sb-ext:timeout () nil))))))
+               (host:timeout () nil))))))
 
 (defun test-engines-agree ()
   (let ((bad '()))
@@ -237,7 +241,7 @@
   ;; prefixes and repeat), every anchor kind, escapes, and non-literal
   ;; patterns for the residual machine; match-tagged, match-tagged-all and
   ;; lex-token at every start and a short end, DFA on and off
-  (let ((rs (sb-ext:seed-random-state 7)) (checks 0) (differ 0) (first-diff nil)
+  (let ((rs (host:seed-random-state 7)) (checks 0) (differ 0) (first-diff nil)
         (heddle:*literal-trie-min-nodes* 0))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (word (alpha lo hi)
@@ -339,7 +343,7 @@
   ;; the differential: every answer the same with the prefilter on and off,
   ;; on both engines, over random patterns built to give prefixes, sets and
   ;; neither, and random inputs over the same small alphabet
-  (let ((rs (sb-ext:seed-random-state 11)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 11)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (atom* ()
                (pick '("a" "b" "c" "ab" "[ab]" "[a-c]" "." "\\d" "(a)" "(?:bc)" "(a|b)" "a?" "b*" "c+"
@@ -412,7 +416,7 @@
   ;; the differential: random anchored patterns with groups, one-pass on
   ;; and off; each input gets a fresh compile, so a fallback on one input
   ;; does not turn one-pass off for the next
-  (let ((rs (sb-ext:seed-random-state 13)) (checks 0) (answered 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 13)) (checks 0) (answered 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (atom* ()
                (pick '("a" "b" "c" "[ab]" "." "\\d" "(a)" "(b+)" "(a|bc)" "(?:ab)" "a?" "(b)*" "c+"
@@ -455,14 +459,14 @@
          (let ((cr (let ((heddle:*delegate-subexpressions* nil)) (compiled "^a{0,30}b" :backend :native)))
                (s (make-string 30 :initial-element #\a))
                (t0 (get-internal-real-time)))
-           (handler-case (sb-ext:with-timeout 3
+           (handler-case (host:with-timeout 3
                            (heddle:xpath-regex-match-p cr s)
                            (< (- (get-internal-real-time) t0) (* 0.5 internal-time-units-per-second)))
-             (sb-ext:timeout () nil))))
+             (host:timeout () nil))))
   ;; the differential: nested and chained compile to the same answers, on
   ;; both engines, groups included; bodies that can match empty, lazy
   ;; repeats, repeats of repeats, and back-references on :native
-  (let ((rs (sb-ext:seed-random-state 17)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 17)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (body () (pick '("a" "b" "[ab]" "(a)" "(a|b)" "(a?)" "(a|)" "(ab|a)" "(?:a|bc)" "(b*)" "(a{1,2})" ".")))
              (counted ()
@@ -530,7 +534,7 @@
   ;; unanchored patterns built to stress priority (alternations that share
   ;; prefixes, lazy and greedy repeats), empty matches, mid-pattern anchors
   ;; and groups; scan from every start
-  (let ((rs (sb-ext:seed-random-state 19)) (checks 0) (answered 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 19)) (checks 0) (answered 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (atom* ()
                (pick '("a" "b" "c" "ab" "[ab]" "." "(a)" "(a|ab)" "(ab|a)" "(?:b|bc)" "a?" "b*" "b*?" "a+?"
@@ -577,9 +581,9 @@
   ;; :native, polynomial with :native's own answer here
   (let* ((p "^((?:b?|(?:d{0,2}a*)*)+(?:(?:d*|c)*|a?)c*)+b*c")
          (t0 (get-internal-real-time))
-         (m (handler-case (sb-ext:with-timeout 5
+         (m (handler-case (host:with-timeout 5
                             (heddle:xpath-regex-scan (compiled p) "acadaadacadaadc"))
-              (sb-ext:timeout () :timeout))))
+              (host:timeout () :timeout))))
     (check "bounded: a capture zone with its captures read takes polynomial time" t
            (and (heddle::match-result-p m)
                 (< (- (get-internal-real-time) t0) internal-time-units-per-second))))
@@ -589,7 +593,7 @@
   ;; the differential that carries the promise: random capture-zone
   ;; patterns, :auto (exact captures) against :native itself, with the
   ;; bounded backtracker on and with it off (:native's executor answers)
-  (let ((rs (sb-ext:seed-random-state 23)) (checks 0) (zones 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 23)) (checks 0) (zones 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (atom* ()
                (pick '("(a*)+" "(a|b*)*" "((a)|b)+" "(a?)+" "(?:(b*)c?)*" "(a*b?)*?" "((ab)*)+" "(c|)+"
@@ -613,7 +617,7 @@
       (check (format nil "bounded: exact captures = :native over ~d comparisons" checks) nil first-diff)
       (check (format nil "bounded: the differential met capture zones (~d)" zones) t (> zones 100))))
   ;; and an ordinary grouped run: bounded on and off agree on :thompson
-  (let ((rs (sb-ext:seed-random-state 29)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 29)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs))))
       (dotimes (k 300)
         (let ((p (format nil "~a~{~a~}" (pick '("" "^"))
@@ -636,9 +640,10 @@
   (flet ((old-word-p (c) (not (or (cl-unicode:has-property c "P") (cl-unicode:has-property c "Z")
                                   (cl-unicode:has-property c "C"))))
          (differ (old new)
+           ;; a code point with no character (a surrogate, on CCL) is skipped
            (loop for code from 0 below char-code-limit
                  for c = (code-char code)
-                 count (not (eq (and (funcall old c) t) (and (funcall new c) t))))))
+                 count (and c (not (eq (and (funcall old c) t) (and (funcall new c) t)))))))
     (check "\\w = [^\\p{P}\\p{Z}\\p{C}] at every code point" 0
            (differ #'old-word-p (heddle::shorthand-test :w)))
     (check "\\d = \\p{Nd} at every code point" 0
@@ -653,9 +658,9 @@
     (destructuring-bind (label test) row
       (funcall test #\k) (funcall test (code-char #x4E00))
       (check (format nil "~a conses nothing per character" label) 0
-             (let ((b0 (sb-ext:get-bytes-consed)))
+             (let ((b0 (host:get-bytes-consed)))
                (dotimes (i 1000) (funcall test #\k) (funcall test (code-char #x4E00)))
-               (- (sb-ext:get-bytes-consed) b0))))))
+               (- (host:get-bytes-consed) b0))))))
 
 ;;; the backtracker's step limit (executor.lisp)
 
@@ -668,12 +673,12 @@
     ;; exponential on :native — Fibonacci(41) ways to split the run — so
     ;; without the limit this hangs; with it, a defined error naming the pattern
     (check "step limit: an exponential search raises, naming the pattern" "^(a|aa)*\\1b"
-           (handler-case (sb-ext:with-timeout 10
+           (handler-case (host:with-timeout 10
                            (let ((heddle:*backtrack-step-limit* 1000000))
                              (heddle:xpath-regex-match-p cr s)
                              :no-error))
              (heddle:regex-backtrack-limit-exceeded (e) (heddle:regex-backtrack-limit-pattern e))
-             (sb-ext:timeout () :hung)))
+             (host:timeout () :hung)))
     (check "step limit: a search that fits answers as before" t
            (let ((heddle:*backtrack-step-limit* 1000))
              (heddle:xpath-regex-match-p cr "aab"))))
@@ -821,8 +826,11 @@
          (cs (heddle::resolve-charset (heddle::nfa-state-charset state))))
     (if (null cs)
         :no-charset
+        ;; a code point with no character (a surrogate, on CCL) is skipped:
+        ;; no text holds one for the test to be asked of
         (loop for code from 0 below char-code-limit
-              count (not (eq (and (funcall test (code-char code)) t) (heddle::charset-member-p cs code)))))))
+              for c = (code-char code)
+              count (and c (not (eq (and (funcall test c) t) (heddle::charset-member-p cs code))))))))
 
 (defun test-alphabet ()
   (let ((heddle:*alphabet-compression* t) (heddle:*dfa-warm-work* 0))
@@ -847,7 +855,7 @@
   ;; the differential: compression on and off, over non-ASCII text, on
   ;; every path that caches transitions — anchored DFA (match-p), search
   ;; DFAs (unanchored), one-pass (anchored scan) — and a tagged machine
-  (let ((rs (sb-ext:seed-random-state 31)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 31)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (atom* ()
                (pick '("a" "é" "Σ" "σ" "ж" "中" "\\p{L}" "\\p{Lu}" "\\p{Ll}+" "\\w" "\\W" "\\d" "[α-ω]" "[^a-z]"
@@ -917,11 +925,11 @@
       (when (plusp heddle:*dfa-warm-work*)
         (setf (heddle::compiled-thompson-regex-work cr) most-negative-fixnum))
       (check (format nil "zero allocation: a match-p of ~a, ~:[cold~;warm~]" p (zerop heddle:*dfa-warm-work*)) t
-             (let ((b0 (sb-ext:get-bytes-consed)))
+             (let ((b0 (host:get-bytes-consed)))
                (dotimes (i 50000)
                  (heddle:xpath-regex-match-p cr "on 2026-08-20")
                  (heddle:xpath-regex-match-p cr "no date here"))
-               (< (/ (- (sb-ext:get-bytes-consed) b0) 100000.0) 1))))))
+               (< (/ (- (host:get-bytes-consed) b0) 100000.0) 1))))))
 
 ;;; search DFAs over context asserts: multiline and \b (search-dfa.lisp)
 
@@ -958,7 +966,7 @@
                     "xfoo foo foox")))
     ;; the differential: DFAs and the Pike VM, over line anchors and word
     ;; boundaries, with inputs of newlines, CRs, words and their edges
-    (let ((rs (sb-ext:seed-random-state 41)) (checks 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 41)) (checks 0) (first-diff nil))
       (flet ((pick (seq) (elt seq (random (length seq) rs)))
              (input () (coerce (loop repeat (random 14 rs) collect (elt (format nil "ab c~%~c.x1" #\Return) (random 9 rs)))
                                'string)))
@@ -991,9 +999,9 @@
    calls: SBCL counts allocation a 64 KB region at a time, so a short loop
    reads a small per-call cons as 0 on one run and 65 bytes on the next."
   (dotimes (i 50) (funcall thunk))
-  (let ((b0 (sb-ext:get-bytes-consed)))
+  (let ((b0 (host:get-bytes-consed)))
     (dotimes (i 100000) (funcall thunk))
-    (/ (- (sb-ext:get-bytes-consed) b0) 100000.0)))
+    (/ (- (host:get-bytes-consed) b0) 100000.0)))
 
 (defun %answer-bytes (m)
   "What building M — a MATCH-RESULT like the one a scan returns, with a
@@ -1071,7 +1079,7 @@
 (defun %octets (string &optional generic)
   "STRING as UTF-8 octets: a simple octet vector, or with GENERIC an
    adjustable one, which takes the decoder's generic loop."
-  (let ((v (sb-ext:string-to-octets string :external-format :utf-8)))
+  (let ((v (host:string-to-octets string :external-format :utf-8)))
     (if generic
         (make-array (length v) :element-type '(unsigned-byte 8) :adjustable t :initial-contents v)
         v)))
@@ -1082,7 +1090,7 @@
       (%test-range-entry))))
 
 (defun %test-range-entry ()
-  (let ((rs (sb-ext:seed-random-state 47)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 47)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (pattern ()
                (format nil "~a~{~a~}~a" (pick '("" "^" "^"))
@@ -1149,7 +1157,7 @@
                 (not (heddle::compiled-thompson-regex-onepass-off cr)) t)))
   ;; the differential: one-pass on vs off, groups included, over line
   ;; anchors and word boundaries, scanned from every start
-  (let ((rs (sb-ext:seed-random-state 53)) (checks 0) (answered 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 53)) (checks 0) (answered 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (input () (coerce (loop repeat (random 16 rs) collect (elt (format nil "ab c~%~c.x1" #\Return) (random 9 rs)))
                                'string))
@@ -1218,7 +1226,7 @@
                                   t))
                  '("^(a)" "^(a)|^b" "^(a)|b" "(?:^a)*")))
   ;; the differential: one-pass on (the line-start run) vs off, from every start
-  (let ((rs (sb-ext:seed-random-state 59)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 59)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (input () (coerce (loop repeat (random 24 rs)
                                      collect (elt (format nil "ab ~%~c~%x1" #\Return) (random 8 rs)))
@@ -1285,7 +1293,7 @@
                    '("\\d+" "(\\w+) (\\d+)"))))
   ;; the differential: search DFAs on vs off over classes, non-ASCII text
   ;; and runs long enough to skip, scanned from every start
-  (let ((rs (sb-ext:seed-random-state 61)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 61)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (input () (coerce (loop repeat (random 30 rs) collect (pick "ab 12xé中.-_Z9")) 'string))
              (spans (cr s)
@@ -1314,14 +1322,15 @@
              (heddle::program-alphabet
               (heddle::compiled-thompson-regex-program (heddle:compile-xpath-regex p)))))
          (wrong (alphabet rs)
-           ;; every code point, in an order that fills blocks from anywhere
-           (let ((codes (coerce (loop for c from 0 below char-code-limit collect c) 'vector)))
+           ;; every code point with a character (on CCL, none for a
+           ;; surrogate), in an order that fills blocks from anywhere
+           (let ((codes (coerce (loop for c from 0 below char-code-limit when (code-char c) collect c) 'vector)))
              (loop for i from (1- (length codes)) downto 1
                    do (rotatef (aref codes i) (aref codes (random (1+ i) rs))))
              (count-if-not (lambda (c) (= (heddle::char-class-id alphabet (code-char c))
                                           (heddle::%alphabet-search alphabet c)))
                            codes))))
-    (let ((rs (sb-ext:seed-random-state 67)))
+    (let ((rs (host:seed-random-state 67)))
       (check "class table: \\p{L} at every code point, filled in random order" 0
              (wrong (alphabet-of "\\p{L}+\\d") rs))
       ;; more classes than an octet holds: uniform blocks only, the rest searched
@@ -1366,7 +1375,7 @@
                      (heddle::compiled-thompson-regex-search cr))))))
   ;; the differential: class run on vs off, groups and all, from every
   ;; start, with the alphabet's class table and without it
-  (let ((rs (sb-ext:seed-random-state 71)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 71)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (input () (coerce (loop repeat (random 30 rs) collect (pick "abZ 12é中,.-_Σσ9x")) 'string))
              (spans (cr s)
@@ -1436,7 +1445,7 @@
     (check (format nil "table-less: every path = :native over ~d comparisons" checks) nil first-diff)))
 
 (defun test-find-char ()
-  (let ((rs (sb-ext:seed-random-state 73)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 73)) (checks 0) (first-diff nil))
     (flet ((naive-char (code s start end)
              (loop for i from start below end when (= (char-code (char s i)) code) return i))
            (naive-literal (lit s start end)
@@ -1502,7 +1511,7 @@
                  '((48 9 128 1113983) (97 25) (65 25 97 25 128 1113983) (128 1113983) nil nil)
                  '(nil nil nil nil nil nil))
              (mapcar #'ranges '("\\d+" "[a-z]+" "\\p{L}+" "σ+" "[^,\\s]+" "\\w+"))))
-    (let ((rs (sb-ext:seed-random-state 79)) (checks 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 79)) (checks 0) (first-diff nil))
       (flet ((pick (seq) (elt seq (random (length seq) rs))))
         (when neon
           (dotimes (k 2000)
@@ -1561,7 +1570,7 @@
    answer as through streams, a gap and an APPLY-REPLACEMENT at a time, for
    both engines, with groups that took no part, $0, escapes, empty matches,
    text past ASCII and a base string, and pieces short and long."
-  (let ((rs (sb-ext:seed-random-state 83)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 83)) (checks 0) (first-diff nil))
     (flet ((pick (seq) (elt seq (random (length seq) rs)))
            (by-streams (cr input replacement)
              (let* ((groups (let ((table (and (typep cr 'heddle::compiled-thompson-regex)
@@ -1607,7 +1616,7 @@
    %DFA-STEP."
   (let ((heddle:*regex-backend* :thompson) (heddle:*dfa-enabled* t) (heddle:*dfa-warm-work* 0)
         (heddle:*alphabet-compression* t)
-        (rs (sb-ext:seed-random-state 89)) (checks 0) (first-diff nil))
+        (rs (host:seed-random-state 89)) (checks 0) (first-diff nil))
     (check "dfa vec: a warm anchored regex's start state has one" t
            (let ((cr (compiled "^\\d{4}-\\d{2}$" :backend :thompson)))
              (heddle:xpath-regex-match-p cr "2026-10")
@@ -1662,7 +1671,7 @@
    reached that has no vector."
   (let ((heddle:*regex-backend* :thompson) (heddle:*onepass-enabled* t) (heddle:*dfa-warm-work* 0)
         (heddle:*alphabet-compression* t) (heddle:*class-run-enabled* nil)
-        (rs (sb-ext:seed-random-state 97)) (checks 0) (first-diff nil))
+        (rs (host:seed-random-state 97)) (checks 0) (first-diff nil))
     (check "onepass vec: a warm one-pass state has one" t
            (let ((cr (compiled "^(\\d{4})-(\\d{2})$" :backend :thompson)))
              (heddle:xpath-regex-scan cr "2026-10")
@@ -1722,7 +1731,7 @@
    next state's vector and it goes on through the state."
   (let ((heddle:*regex-backend* :thompson) (heddle:*onepass-enabled* t) (heddle:*dfa-warm-work* 0)
         (heddle:*alphabet-compression* t) (heddle:*class-run-enabled* nil)
-        (rs (sb-ext:seed-random-state 101)) (checks 0) (first-diff nil))
+        (rs (host:seed-random-state 101)) (checks 0) (first-diff nil))
     (flet ((pick (seq) (elt seq (random (length seq) rs)))
            (all (cr s) (mapcar (lambda (m) (list (heddle:match-result-start m) (heddle:match-result-end m)
                                                  (heddle:match-result-groups m)))
@@ -1826,7 +1835,7 @@ bc=
                              (mapcar (lambda (x) (list (heddle:match-result-start x) (heddle:match-result-end x)))
                                      (heddle:xpath-regex-scan-all c in))))))
     ;; every engine and door agrees over inputs thick with \r and \n
-    (let ((rs (sb-ext:seed-random-state 103)) (checks 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 103)) (checks 0) (first-diff nil))
       (flet ((pick (seq) (elt seq (random (length seq) rs))))
         (dotimes (k 200)
           (let* ((p (pick '("^(\\w+)" "(\\w+)$" "^\\s*(\\d+)" "^$" "^(a|b)c?$" "(x)$" "^[^\\n]+$" "^.")))
@@ -1866,7 +1875,7 @@ bc=
                    '(("alpha|bravo") ("(alpha|bravo)") ("a|b") ("ab|c|déf") ("(a|b)c") ("a|b*")
                      ("^(a|b)") ("((a)|b)") ("a|[bc]") ("ab|cd" :case-insensitive t)
                      ("σοφία" :case-insensitive t) ("abc") ("123" :case-insensitive t))))
-    (let ((rs (sb-ext:seed-random-state 107)) (checks 0) (first-diff nil)
+    (let ((rs (host:seed-random-state 107)) (checks 0) (first-diff nil)
           (pool (coerce (list #\a #\b #\c #\é #\中 (code-char 255) (code-char 256) (code-char #x1F600) #\Space) 'string)))
       (flet ((pick (seq) (elt seq (random (length seq) rs)))
              (word (n) (coerce (loop repeat n collect (elt pool (random (length pool) rs))) 'string)))
@@ -1933,7 +1942,7 @@ bc=
    CHAR-CLASS-ID = the alphabet's own search at every code below the
    limit, over alphabets of random charsets reaching past it; and the
    octets kept exactly when the classes fit one."
-  (let ((rs (sb-ext:seed-random-state 109)) (checks 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 109)) (checks 0) (first-diff nil))
     (dotimes (k 40)
       (let* ((n (if (zerop (mod k 10)) 300 (1+ (random 12 rs))))
              (charsets (loop repeat n
@@ -1960,7 +1969,7 @@ bc=
    decoder answers, as before)."
   (let ((heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0) (heddle:*octet-match-enabled* t)
         (heddle:*search-dfa-enabled* t) (heddle:*dfa-enabled* t) (heddle:*alphabet-compression* t)
-        (rs (sb-ext:seed-random-state 113)) (checks 0) (handled 0) (first-diff nil))
+        (rs (host:seed-random-state 113)) (checks 0) (handled 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (pattern ()
                (format nil "~a~{~a~}~a" (pick '("" "" "^"))
@@ -1991,8 +2000,9 @@ bc=
                   (setf first-diff (list p flags s expected got inside off))))))))
       (check (format nil "octet match: range = string over ~d inputs" checks) nil first-diff)
       (check "octet match: most of them matched as octets, not decoded" t (> handled (* 3/4 checks))))
-    ;; a range ending inside a sequence: not the octet path's to answer
-    (check "octet match: a sequence cut short is left to the decoder" '(nil nil)
+    ;; a range ending inside a sequence: answered in place, the cut sequence
+    ;; read as the decoder reads it (one U+FFFD, no letter)
+    (check "octet match: a sequence cut short is read in place as the decoder reads it" '(nil t)
            (let* ((cr (compiled "\\w+\\p{Lo}" :backend :thompson)) (o (%octets "ab中")))
              (heddle:xpath-regex-match-p cr "ab中")
              (multiple-value-list (heddle::%match-p-octets cr o 0 (1- (length o))))))))
@@ -2003,9 +2013,9 @@ bc=
    literal alternation's match-p over octets = over the string, in ASCII,
    Greek, CJK and case-insensitively."
   (let ((neon (and (member :heddle-simd *features*) (member :arm64 *features*) t))
-        (rs (sb-ext:seed-random-state 127)) (checks 0) (first-diff nil))
+        (rs (host:seed-random-state 127)) (checks 0) (first-diff nil))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
-             (octets (s) (sb-ext:string-to-octets s :external-format :utf-8))
+             (octets (s) (host:string-to-octets s :external-format :utf-8))
              (word (pool n) (coerce (loop repeat n collect (pick pool)) 'string)))
       ;; ASCII literals read their first three octets; a script's lead
       ;; octets are passed over for its continuations; a short literal
@@ -2072,7 +2082,7 @@ bc=
    The forms are read at run time, so this file reads where SB-SIMD-NEON
    is not."
   (let ((neon (and (member :heddle-simd *features*) (member :arm64 *features*) t))
-        (rs (sb-ext:seed-random-state 211)))
+        (rs (host:seed-random-state 211)))
     (when neon
       (flet ((fn (text)
                ;; a missing primitive is said at compile time; here it is asked for
@@ -2142,14 +2152,14 @@ bc=
                                         :searched)
                      (error () :refused)))))
         ;; and so do the two octet searches
-        (let* ((octets (sb-ext:string-to-octets "no at sign for forty octets and then @ at last, and bravo"
-                                                :external-format :utf-8))
+        (let* ((octets (host:string-to-octets "no at sign for forty octets and then @ at last, and bravo"
+                                              :external-format :utf-8))
                (n (length octets))
                (set (heddle::%make-octet-set '("alpha" "bravo"))))
           (check "neon load: an octet search within its buffer finds its octet"
                  (position 64 octets) (heddle::%find-octet 64 octets 0 n))
           (check "neon load: an octet set within its buffer finds its literal"
-                 (search (sb-ext:string-to-octets "bravo") octets)
+                 (search (host:string-to-octets "bravo") octets)
                  (nth-value 0 (heddle::%octet-set-find set octets 0 n)))
           (dolist (bounds (list (list 0 (+ n 64)) (list -8 n)))
             (check (format nil "neon load: an octet search over [~d, ~d) of ~d octets is refused"
@@ -2188,7 +2198,7 @@ bc=
            (head (form)
              (handler-bind ((style-warning #'muffle-warning))
                (symbol-name (first (macroexpand form))))))
-      (let ((rs (sb-ext:seed-random-state 223))
+      (let ((rs (host:seed-random-state 223))
             (checked (and (member :heddle-checked-loads *features*) t))
             (avx2 (funcall (fn "(lambda () (sb-simd:instruction-set-case (:avx2 t) (:sse2 nil)))"))))
         (dolist (set (list (list "SSE2" 4 t
@@ -2242,7 +2252,7 @@ bc=
   (let ((linear (heddle:compile-xpath-regex "\\w+@\\w+"))
         (facet (heddle:compile-xpath-regex "^\\d{4}$" :captures nil))
         (backref (heddle:compile-xpath-regex "(a)\\1b"))
-        (octets (sb-ext:string-to-octets "xx aab yy" :external-format :utf-8)))
+        (octets (host:string-to-octets "xx aab yy" :external-format :utf-8)))
     (check "reads octets: a search on the linear engine" t (heddle:xpath-regex-reads-octets-p linear))
     (check "reads octets: an anchored facet" t (heddle:xpath-regex-reads-octets-p facet))
     (check "reads octets: not a back-reference pattern" nil (heddle:xpath-regex-reads-octets-p backref))
@@ -2325,10 +2335,10 @@ bc=
              (cr (compiled "^\\d{4}-\\d{2}-\\d{2}$" :backend :thompson :captures nil))
              (matcher (heddle:xpath-regex-range-matcher cr))
              (date (%octets "2026-10-09")) (bad (%octets "2026-10-0x")) (greek (%octets "2026-10-0λ")))
-        (sb-int:encapsulate 'heddle::%match-p-octets 'count-calls
-                            (lambda (f &rest args) (incf calls) (apply f args)))
-        (sb-int:encapsulate 'heddle::%match-range-decoded 'count-calls
-                            (lambda (f &rest args) (incf decoded) (apply f args)))
+        (host:encapsulate 'heddle::%match-p-octets 'count-calls
+                          (lambda (f &rest args) (incf calls) (apply f args)))
+        (host:encapsulate 'heddle::%match-range-decoded 'count-calls
+                          (lambda (f &rest args) (incf decoded) (apply f args)))
         (unwind-protect
              (progn
                (check "range matcher: a cold regex is the range entry's to answer" '(t 1)
@@ -2369,8 +2379,8 @@ bc=
                       '(t 1 t 1)
                       (list (yes (funcall matcher date 0 10)) calls
                             (yes (funcall matcher date 0 10)) calls)))
-          (sb-int:unencapsulate 'heddle::%match-p-octets 'count-calls)
-          (sb-int:unencapsulate 'heddle::%match-range-decoded 'count-calls))
+          (host:unencapsulate 'heddle::%match-p-octets 'count-calls)
+          (host:unencapsulate 'heddle::%match-range-decoded 'count-calls))
         (check "range matcher: a warm facet's value conses nothing" t
                (< (%bytes-per-call (lambda () (funcall matcher date 0 10))) 1))))))
 
@@ -2382,7 +2392,7 @@ bc=
    it is. A search over octets answers as the string's does with the skip on
    and off, a match standing anywhere in text the skip passes. And the skip
    is taken where it pays, left alone where it does not, and conses nothing."
-  (let ((rs (sb-ext:seed-random-state 20261010))
+  (let ((rs (host:seed-random-state 20261010))
         (neon (and (member :heddle-simd *features*) (member :arm64 *features*) t))
         ;; the path measured, on whatever the run's flags: the skip belongs to the
         ;; octet search, which needs a search DFA whose states are keyed by an alphabet
@@ -2446,24 +2456,24 @@ bc=
                (let* ((sd (heddle::%search-dfas cr))
                       (state (heddle::%sd-step sd (heddle::%sd-initial sd :start) after)))
                  (heddle::%octet-skip-for sd state))))
-           (members (skip string) (map 'list (lambda (c) (sbit (heddle::os-bits skip) (char-code c))) string)))
+           (members (skip string) (map 'list (lambda (c) (sbit (heddle::osk-bits skip) (char-code c))) string)))
       (let ((skip (idle-set "\\p{Lu}\\p{Lu}\\d")))
         (check "octet skip: \\p{Lu}\\p{Lu}\\d idles on ASCII but capitals, not on all past ASCII"
                '((1 1 1 1 1 0 0) nil)
-               (list (members skip "az 5.AZ") (heddle::os-wide skip))))
+               (list (members skip "az 5.AZ") (heddle::osk-wide skip))))
       (let ((skip (idle-set "[A-Z]{3}\\d")))
         (check "octet skip: [A-Z]{3}\\d idles on ASCII but capitals, and on all past ASCII"
                '((1 1 1 1 0 0) t)
-               (list (members skip "az 5AZ") (heddle::os-wide skip))))
-      (check "octet skip: é\\d does not idle on all past ASCII" nil (heddle::os-wide (idle-set "é\\d")))
+               (list (members skip "az 5AZ") (heddle::osk-wide skip))))
+      (check "octet skip: é\\d does not idle on all past ASCII" nil (heddle::osk-wide (idle-set "é\\d")))
       (let ((skip (idle-set "\\p{IsBasicLatin}" #\é)))
         (check "octet skip: \\p{IsBasicLatin} idles on no ASCII code and on all past ASCII: a set all the same"
                '(t nil t)
                (and (heddle::octet-skip-p skip)
-                    (list t (find 1 (heddle::os-bits skip)) (heddle::os-wide skip)))))
+                    (list t (find 1 (heddle::osk-bits skip)) (heddle::osk-wide skip)))))
       (let ((skip (idle-set "[\\s\\S]")))
         (check "octet skip: a state every character leaves has the empty set" '(nil nil)
-               (list (find 1 (heddle::os-bits skip)) (heddle::os-wide skip))))
+               (list (find 1 (heddle::osk-bits skip)) (heddle::osk-wide skip))))
       ;; a state that loops on a character with a match ending there: inside a starred
       ;; class's run, every character of the class. None of them is in the state's set
       (flet ((in-run (pattern ch)
@@ -2480,12 +2490,12 @@ bc=
                  '(t t nil nil)
                  (list (loops-accepting-p sd state #\é) (loops-accepting-p sd state #\中)
                        (heddle::%non-ascii-stays-p sd state)
-                       (heddle::os-wide (heddle::%octet-skip-for sd state)))))
+                       (heddle::osk-wide (heddle::%octet-skip-for sd state)))))
         (multiple-value-bind (sd state) (in-run "\\p{IsBasicLatin}*" #\a)
           (check "octet skip: in \\p{IsBasicLatin}*'s run every ASCII code loops, a match ending there, so none is in the set"
                  '(t t nil)
                  (list (loops-accepting-p sd state #\a) (loops-accepting-p sd state #\5)
-                       (find 1 (heddle::os-bits (heddle::%octet-skip-for sd state))))))))
+                       (find 1 (heddle::osk-bits (heddle::%octet-skip-for sd state))))))))
     ;; 3. the search's answers, a match anywhere in what the skip passes
     (let ((asked 0) (wrong nil))
       (dolist (case '(("\\p{Lu}\\p{Lu}\\d" "AB7") ("(ERROR|WARN) \\d" "WARN 3") ("[A-Z]{3}\\d" "XYZ1")
@@ -2517,11 +2527,11 @@ bc=
       (check (format nil "octet skip: the search = the string's, the skip on and off, over ~d asks" asked) nil wrong))
     ;; 4. where it is taken
     (let ((calls 0) (passed 0))
-      (sb-int:encapsulate 'heddle::%skip-octets 'count-calls
-                          (lambda (f skip buffer start end)
-                            (let ((j (funcall f skip buffer start end)))
-                              (incf calls) (incf passed (- j start))
-                              j)))
+      (host:encapsulate 'heddle::%skip-octets 'count-calls
+                        (lambda (f skip buffer start end)
+                          (let ((j (funcall f skip buffer start end)))
+                            (incf calls) (incf passed (- j start))
+                            j)))
       (unwind-protect
            (flet ((ask (pattern text &optional (enabled t))
                     ;; (calls octets-passed) of a warm search of TEXT for PATTERN, which is not there
@@ -2619,19 +2629,19 @@ bc=
                    (note value) (note value))
                  (check "octet skip: skips that do not pay put a DFA's first look off, and one that pays brings it back"
                         '((2 64) (0 64) (0 64) (1 16) (2 64) (0 64)) (reverse trace)))))
-        (sb-int:unencapsulate 'heddle::%skip-octets 'count-calls)))
+        (host:unencapsulate 'heddle::%skip-octets 'count-calls)))
     ;; a state's set is made only for a state two looks in a row find: here the looks, at
     ;; octets 16 and 20, find the walk in a word and then past its number
     (let ((made 0))
-      (sb-int:encapsulate 'heddle::%octet-skip-for 'count-calls
-                          (lambda (f sd state) (incf made) (funcall f sd state)))
+      (host:encapsulate 'heddle::%octet-skip-for 'count-calls
+                        (lambda (f sd state) (incf made) (funcall f sd state)))
       (unwind-protect
            (let ((cr (compiled "[a-z]+ \\d+x" :backend :thompson :captures nil))
                  (o (%octets "aaaaaaaaaaaaaaaa 12 bbbb")))
              (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\a))
              (dotimes (k 3) (heddle:xpath-regex-match-range-p cr o 0 (length o)))
              (check "octet skip: no set is made for a state one look finds and the next does not" 0 made))
-        (sb-int:unencapsulate 'heddle::%octet-skip-for 'count-calls)))
+        (host:unencapsulate 'heddle::%octet-skip-for 'count-calls)))
     (let* ((cr (compiled "\\p{Lu}\\p{Lu}\\d" :backend :thompson :captures nil))
            (o (%octets (make-string 3000 :initial-element #\a))))
       (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\a))
@@ -2650,7 +2660,7 @@ bc=
            (list (heddle::%onepass-in-place-p (writes 0 -1 1 -1))
                  (heddle::%onepass-in-place-p (writes 1 0 0 -1))
                  (heddle::%onepass-in-place-p (writes 0 -1 1 0)))))
-  (let ((rs (sb-ext:seed-random-state 79)) (checks 0) (refused 0) (first-diff nil))
+  (let ((rs (host:seed-random-state 79)) (checks 0) (refused 0) (first-diff nil))
     (dotimes (k 5000)
       (let* ((w 6)
              (actions (coerce (loop repeat (* 2 (random 4 rs))
@@ -2709,7 +2719,7 @@ bc=
         (heddle:*literal-prefilter-enabled* t) (heddle:*inner-literal-prefilter-enabled* t)
         (heddle:*alphabet-compression* t) (heddle:*reverse-inner-enabled* nil)
         (neon (and (member :heddle-simd *features*) (member :arm64 *features*) t))
-        (rs (sb-ext:seed-random-state 7))
+        (rs (host:seed-random-state 7))
         (patterns '("[qz]\\d" "(ERROR|WARN) \\d" "[a-dx-z]\\d" "[acegik]\\d" "[éü]\\d" "[aé]\\d" "[A-F0-5_.]x")))
     (flet ((prefilter (p)
              (heddle:clear-regex-cache)
@@ -2752,8 +2762,8 @@ bc=
       ;; a character within eight is found one at a time; one farther off by one call
       ;; to %FIND-IN-RANGES where there are ranges, and by none where there are not
       (let ((calls 0))
-        (sb-int:encapsulate 'heddle::%find-in-ranges 'count-calls
-                            (lambda (f &rest args) (incf calls) (apply f args)))
+        (host:encapsulate 'heddle::%find-in-ranges 'count-calls
+                          (lambda (f &rest args) (incf calls) (apply f args)))
         (unwind-protect
              (flet ((found (p text)
                       (setf calls 0)
@@ -2769,7 +2779,7 @@ bc=
                         (found "[acegik]\\d" (substitute #\k #\z far)))
                  (check "prefilter scan: nor in a base string, which %FIND-IN-RANGES does not read" '(40 0)
                         (found "[qz]\\d" (coerce far 'simple-base-string)))))
-          (sb-int:unencapsulate 'heddle::%find-in-ranges 'count-calls)))
+          (host:unencapsulate 'heddle::%find-in-ranges 'count-calls)))
       ;; 3. the search, with the prefilter and compiled without it
       (let ((asked 0) (wrong nil))
         (dolist (case '(("[qz]\\d" "z7") ("(ERROR|WARN) \\d" "WARN 3") ("[a-dx-z]\\d" "y2") ("[acegik]\\d" "k9")
@@ -2793,10 +2803,10 @@ bc=
                ;; (asks counted, turned off, calls of PREFILTER-NEXT) after match-p of P over each of TEXTS
                (heddle:clear-regex-cache)
                (let ((cr (heddle:compile-xpath-regex p :captures nil)) (calls 0))
-                 (sb-int:encapsulate 'heddle::prefilter-next 'count-calls
-                                     (lambda (f &rest args) (incf calls) (apply f args)))
+                 (host:encapsulate 'heddle::prefilter-next 'count-calls
+                                   (lambda (f &rest args) (incf calls) (apply f args)))
                  (unwind-protect (dolist (text texts) (heddle:xpath-regex-match-p cr text))
-                   (sb-int:unencapsulate 'heddle::prefilter-next 'count-calls))
+                   (host:unencapsulate 'heddle::prefilter-next 'count-calls))
                  (let ((sd (car (heddle::compiled-thompson-regex-search cr))))
                    (list (heddle::sd-pf-asks sd) (and (heddle::sd-pf-off sd) t) calls)))))
         (let ((dense (with-output-to-string (o)
@@ -2839,7 +2849,7 @@ bc=
    passes. And the skip is taken where it pays, left alone where it does
    not, remembered by the DFA from one search to the next, and conses
    nothing."
-  (let ((rs (sb-ext:seed-random-state 20261011))
+  (let ((rs (host:seed-random-state 20261011))
         (neon (and (member :heddle-simd *features*) (member :arm64 *features*) t))
         ;; the path measured, on whatever the run's flags: the skip belongs to the
         ;; string search's loop over state vectors, which an alphabet makes; and no
@@ -2964,11 +2974,11 @@ bc=
         (check (format nil "string skip: a scan over runs = the stepping scan's, over ~d asks" asked) nil wrong))
       ;; 3. where it is taken
       (let ((calls 0) (passed 0))
-        (sb-int:encapsulate 'heddle::%skip-chars 'count-calls
-                            (lambda (f skip input start end)
-                              (let ((j (funcall f skip input start end)))
-                                (incf calls) (incf passed (- j start))
-                                j)))
+        (host:encapsulate 'heddle::%skip-chars 'count-calls
+                          (lambda (f skip input start end)
+                            (let ((j (funcall f skip input start end)))
+                              (incf calls) (incf passed (- j start))
+                              j)))
         (unwind-protect
              (flet ((ask (pattern text &optional (enabled t))
                       ;; (calls characters-passed length) of a new regex's first search of
@@ -3123,7 +3133,7 @@ bc=
                      (check "string skip: a start's run ends at the search's END" '(nil 1 5)
                             (list (heddle::%search-forward sd run 10 15 nil t)
                                   (heddle::sd-skip-runs sd) (heddle::sd-skip-chars sd)))))))
-          (sb-int:unencapsulate 'heddle::%skip-chars 'count-calls)))
+          (host:unencapsulate 'heddle::%skip-chars 'count-calls)))
       (let* ((cr (compiled "\\p{Lu}\\p{Lu}\\d" :backend :thompson :captures nil))
              (text (simple (make-string 3000 :initial-element #\a))))
         (check "string skip: a warm search that skips conses nothing" t
@@ -3138,7 +3148,7 @@ bc=
    of an alphabet past ASCII. And a state's page is made from the first
    such character its text shows that it stays on, holds what the state
    stays on, and is the only one it is given."
-  (let ((rs (sb-ext:seed-random-state 20261018))
+  (let ((rs (host:seed-random-state 20261018))
         ;; the path measured, on whatever the run's flags (as TEST-STRING-SKIP)
         (heddle:*regex-backend* :thompson) (heddle:*search-dfa-enabled* t) (heddle:*dfa-warm-work* 0)
         (heddle:*alphabet-compression* t) (heddle:*string-skip-enabled* t)
@@ -3218,7 +3228,7 @@ bc=
              (paged (heddle::make-paged-octet-skip plain #x380 (random-bits 50))))
         (check "skip page: a set given a page is a new set, the old one left with none, and the octets it passes the same"
                '(-1 #x380 t)
-               (list (heddle::os-page plain) (heddle::os-page paged)
+               (list (heddle::osk-page plain) (heddle::osk-page paged)
                      (let ((o (%octets "the quick brown fox αβγ 12")))
                        (= (heddle::%skip-octets plain o 0 (length o))
                           (heddle::%skip-octets paged o 0 (length o)))))))
@@ -3258,8 +3268,8 @@ bc=
                               (declare (ignore key))
                               (let* ((v (heddle::sds-vec state))
                                      (skip (and v (svref v (1- (length v))))))
-                                (when (and (heddle::octet-skip-p skip) (>= (heddle::os-page skip) 0))
-                                  (push (list (heddle::os-page skip) (count 1 (heddle::os-pbits skip))) pages))))
+                                (when (and (heddle::octet-skip-p skip) (>= (heddle::osk-page skip) 0))
+                                  (push (list (heddle::osk-page skip) (count 1 (heddle::osk-pbits skip))) pages))))
                             (heddle::sd-table sd))
                    pages)))
              (greek (n) (with-output-to-string (o) (dotimes (k n) (write-string "η σοφία της γνώσης και η αλήθεια " o)))))
@@ -3281,11 +3291,11 @@ bc=
                      (pages-after "[A-Z][A-Z]\\d" (greek 20)))))
       ;; and the passing itself: a long Greek run is passed sixteen at a time
       (let ((calls 0) (passed 0))
-        (sb-int:encapsulate 'heddle::%skip-chars 'count-calls
-                            (lambda (f skip input start end)
-                              (let ((j (funcall f skip input start end)))
-                                (incf calls) (incf passed (- j start))
-                                j)))
+        (host:encapsulate 'heddle::%skip-chars 'count-calls
+                          (lambda (f skip input start end)
+                            (let ((j (funcall f skip input start end)))
+                              (incf calls) (incf passed (- j start))
+                              j)))
         (unwind-protect
              (let* ((cr (compiled "\\p{Lu}\\p{Lu}\\d" :backend :thompson :captures nil))
                     (text (simple (with-output-to-string (o)
@@ -3296,7 +3306,7 @@ bc=
                       '(nil t t)
                       (list (and (heddle:xpath-regex-match-p cr text) t)
                             (<= calls 4) (> passed (- (length text) 64)))))
-          (sb-int:unencapsulate 'heddle::%skip-chars 'count-calls))))))
+          (host:unencapsulate 'heddle::%skip-chars 'count-calls))))))
 
 (defun test-tracked ()
   "The cached thread lists (tracked.lisp): a pinned run's groups where two
@@ -3306,7 +3316,7 @@ bc=
    them, and is not for a cold regex, one with a context assert, or with
    its flag off; and that a regex whose lists pass their budget stops
    using it and is still answered right."
-  (let ((rs (sb-ext:seed-random-state 20261012))
+  (let ((rs (host:seed-random-state 20261012))
         ;; the path measured, on whatever the run's flags: a warm regex, whose
         ;; states an alphabet keys, and the search DFAs to pin a run after
         (heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0)
@@ -3477,7 +3487,7 @@ bc=
    together, and the search DFAs where they do not; that a pass which reads
    its budget with no match gives up and is counted; and where it is not
    asked at all."
-  (let ((rs (sb-ext:seed-random-state 20261016))
+  (let ((rs (host:seed-random-state 20261016))
         ;; the path measured, on whatever the run's flags
         (heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0)
         (heddle:*alphabet-compression* t) (heddle:*search-dfa-enabled* t)
@@ -3487,14 +3497,14 @@ bc=
         (heddle:*onepass-enabled* nil)
         (heddle:*literal-groups-enabled* nil)
         (searches 0) (answered 0) (spans 0))
-    (sb-int:encapsulate 'heddle::tracked-search 'count-calls
-                        (lambda (f &rest args)
-                          (let ((values (multiple-value-list (apply f args))))
-                            (incf searches)
-                            (unless (eq (first values) :fallback) (incf answered))
-                            (values-list values))))
-    (sb-int:encapsulate 'heddle::search-dfa-span 'count-calls
-                        (lambda (f &rest args) (incf spans) (apply f args)))
+    (host:encapsulate 'heddle::tracked-search 'count-calls
+                      (lambda (f &rest args)
+                        (let ((values (multiple-value-list (apply f args))))
+                          (incf searches)
+                          (unless (eq (first values) :fallback) (incf answered))
+                          (values-list values))))
+    (host:encapsulate 'heddle::search-dfa-span 'count-calls
+                      (lambda (f &rest args) (incf spans) (apply f args)))
     (unwind-protect
          (labels ((pick (seq) (elt seq (random (length seq) rs)))
                   (simple (string) (coerce string '(simple-array character (*))))
@@ -3637,8 +3647,8 @@ bc=
                                  (second (counts cr (simple "abababababababababc"))))))
              (check (format nil "tracked search: and is answered the same before and after, over ~d inputs" asked)
                     nil wrong)))
-      (sb-int:unencapsulate 'heddle::tracked-search 'count-calls)
-      (sb-int:unencapsulate 'heddle::search-dfa-span 'count-calls))))
+      (host:unencapsulate 'heddle::tracked-search 'count-calls)
+      (host:unencapsulate 'heddle::search-dfa-span 'count-calls))))
 
 (defun test-reverse-other ()
   "A test for a match from a literal its prefix may hold (search-dfa.lisp:
@@ -3649,7 +3659,7 @@ bc=
    from literals off, over random patterns and texts, the probe and the
    budget turning it off along the way. And it is used where it pays, left
    where it does not, and given up on a text that would make it quadratic."
-  (let ((rs (sb-ext:seed-random-state 20261013))
+  (let ((rs (host:seed-random-state 20261013))
         ;; the path measured, on whatever the run's flags
         (heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0)
         (heddle:*search-dfa-enabled* t) (heddle:*reverse-inner-enabled* t)
@@ -3720,11 +3730,11 @@ bc=
                nil wrong))
       ;; 4. where it is used
       (let ((calls 0) (decided 0))
-        (sb-int:encapsulate 'heddle::%reverse-other-match-p 'count-calls
-                            (lambda (f ri fwd input start end)
-                              (multiple-value-bind (hit sure) (funcall f ri fwd input start end)
-                                (incf calls) (when sure (incf decided))
-                                (values hit sure))))
+        (host:encapsulate 'heddle::%reverse-other-match-p 'count-calls
+                          (lambda (f ri fwd input start end)
+                            (multiple-value-bind (hit sure) (funcall f ri fwd input start end)
+                              (incf calls) (when sure (incf decided))
+                              (values hit sure))))
         (unwind-protect
              (flet ((after (pattern text n)
                       ;; (answer calls decided other-off first-off) after N tests of TEXT
@@ -3771,7 +3781,7 @@ bc=
                    (check "reverse other: a text that would make the reading quadratic is answered by stepping, and the literal given up"
                           '((nil 1 0 t t) (nil 1 0 t t) (nil 1 0 t t))
                           (list (given-up "" 0) (given-up "" 10) (given-up "!" 0))))))
-          (sb-int:unencapsulate 'heddle::%reverse-other-match-p 'count-calls)))
+          (host:unencapsulate 'heddle::%reverse-other-match-p 'count-calls)))
       ;; 5. the same over UTF-8 octets (%REVERSE-OTHER-MATCH-P-OCTETS), which
       ;; reads the prefix backwards a sequence at a time
       (let ((heddle:*octet-match-enabled* t))
@@ -3784,12 +3794,12 @@ bc=
                    (o (%octets s))
                    (starts (let ((i 0) (seen '()))
                              (loop while (< i (length o))
-                                   do (push i seen) (incf i (nth-value 1 (heddle::%utf8-char-at o i))))
+                                   do (push i seen) (incf i (nth-value 1 (heddle::%utf8-char-at o i (length o)))))
                              (nreverse (cons (length o) seen)))))
               (loop for (a b) on starts while b
                     do (incf asked)
                        (multiple-value-bind (ch at) (heddle::%utf8-char-before o b 0)
-                         (unless (or wrong (and (eql ch (heddle::%utf8-char-at o a)) (eql at a)
+                         (unless (or wrong (and (eql ch (heddle::%utf8-char-at o a (length o))) (eql at a)
                                                 (or (= b (1+ a)) (null (heddle::%utf8-char-before o b (1+ a))))
                                                 (null (heddle::%utf8-char-before o b b))))
                            (setf wrong (list s a b ch at)))))
@@ -3863,11 +3873,11 @@ bc=
                            (at 1 t :start))))))   ; and told the b of ab1 begins the value
         ;; where it is used
         (let ((calls 0) (decided 0))
-          (sb-int:encapsulate 'heddle::%reverse-other-match-p-octets 'count-calls
-                              (lambda (f ri fwd buffer start end)
-                                (multiple-value-bind (hit sure) (funcall f ri fwd buffer start end)
-                                  (incf calls) (when sure (incf decided))
-                                  (values hit sure))))
+          (host:encapsulate 'heddle::%reverse-other-match-p-octets 'count-calls
+                            (lambda (f ri fwd buffer start end)
+                              (multiple-value-bind (hit sure) (funcall f ri fwd buffer start end)
+                                (incf calls) (when sure (incf decided))
+                                (values hit sure))))
           (unwind-protect
                (flet ((after (pattern text n &optional (lead ""))
                         ;; (answer calls decided other-off first-off) after N tests of
@@ -3946,13 +3956,13 @@ bc=
                           (multiple-value-bind (needle anchor)
                               (heddle::%ri-octets (heddle::make-reverse-inner :literal "éz" :anchor 1))
                             (list (length needle) anchor)))))
-            (sb-int:unencapsulate 'heddle::%reverse-other-match-p-octets 'count-calls))))
+            (host:unencapsulate 'heddle::%reverse-other-match-p-octets 'count-calls))))
       ;; an occurrence the character before it turns away is not read back
       ;; from (%RO-FIRST-VEC): the x of fox, after an o, where a digit must be
       (let ((reads 0))
         (flet ((count-read (f &rest args) (incf reads) (apply f args)))
-          (sb-int:encapsulate 'heddle::%search-reverse 'count-calls #'count-read)
-          (sb-int:encapsulate 'heddle::%search-reverse-octets 'count-calls #'count-read))
+          (host:encapsulate 'heddle::%search-reverse 'count-calls #'count-read)
+          (host:encapsulate 'heddle::%search-reverse-octets 'count-calls #'count-read))
         (unwind-protect
              (flet ((reads-of (pattern text &optional octets)
                       ;; (answer, readings back) of the sixth test of TEXT
@@ -3989,8 +3999,8 @@ bc=
                               (reads-of "[a-w]+x\\d" "x. the quick fo" t)
                               ;; and a character past ASCII before it is the reading's to judge
                               (reads-of "[a-w]+x\\d" "the quick éx" t)))))
-          (sb-int:unencapsulate 'heddle::%search-reverse 'count-calls)
-          (sb-int:unencapsulate 'heddle::%search-reverse-octets 'count-calls)))
+          (host:unencapsulate 'heddle::%search-reverse 'count-calls)
+          (host:unencapsulate 'heddle::%search-reverse-octets 'count-calls)))
       ;; the probe's sum
       (flet ((probed (gap read)
                (let ((ri (heddle::make-reverse-inner :literal "x")))
@@ -4007,7 +4017,7 @@ bc=
    over random patterns and texts, in strings and in octets. And it is used
    where the class is rare, dropped by its probe where it is not, and given
    up for a search over text past ASCII that it cannot pass."
-  (let ((rs (sb-ext:seed-random-state 20261017))
+  (let ((rs (host:seed-random-state 20261017))
         ;; the path measured, on whatever the run's flags
         (heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0)
         (heddle:*search-dfa-enabled* t) (heddle:*reverse-inner-enabled* t)
@@ -4045,9 +4055,9 @@ bc=
       (let ((class (heddle::%ro-class-ready (class-ri (compiled "x+ [A-C]" :backend :thompson)))))
         (check "reverse class: the set passed is every ASCII code outside the class, and every code past ASCII when the class has none there"
                '(125 t nil)
-               (list (count 1 (heddle::os-bits (car class))) (heddle::os-wide (car class))
-                     (heddle::os-wide (car (heddle::%ro-class-ready
-                                            (class-ri (compiled "x+ \\d" :backend :thompson))))))))
+               (list (count 1 (heddle::osk-bits (car class))) (heddle::osk-wide (car class))
+                     (heddle::osk-wide (car (heddle::%ro-class-ready
+                                             (class-ri (compiled "x+ \\d" :backend :thompson))))))))
       ;; 2. the answers
       (let ((asked 0) (wrong nil) (had 0))
         (dotimes (round 300)
@@ -4084,8 +4094,8 @@ bc=
                    (when (heddle::ri-class-pending ri)
                      (incf calls) (when sure (incf decided)))
                    (values hit sure))))
-          (sb-int:encapsulate 'heddle::%reverse-other-match-p 'count-calls #'count-call)
-          (sb-int:encapsulate 'heddle::%reverse-other-match-p-octets 'count-calls #'count-call))
+          (host:encapsulate 'heddle::%reverse-other-match-p 'count-calls #'count-call)
+          (host:encapsulate 'heddle::%reverse-other-match-p-octets 'count-calls #'count-call))
         (unwind-protect
              (flet ((after (pattern text n &optional octets)
                       ;; (answer, tests from the class, decided by it, the class off) after N tests
@@ -4136,17 +4146,18 @@ bc=
                           '((nil 4 0 t) (nil 4 0 t))
                           (let ((mixed (with-output-to-string (o) (dotimes (k 300) (write-string "é1 " o)))))
                             (list (after "[\\p{L} ]+ \\d\\d" mixed 5) (after "[\\p{L} ]+ \\d\\d" mixed 5 t)))))))
-          (sb-int:unencapsulate 'heddle::%reverse-other-match-p 'count-calls)
-          (sb-int:unencapsulate 'heddle::%reverse-other-match-p-octets 'count-calls)))
+          (host:unencapsulate 'heddle::%reverse-other-match-p 'count-calls)
+          (host:unencapsulate 'heddle::%reverse-other-match-p-octets 'count-calls)))
       ;; the finding itself
       (let ((class (heddle::%ro-class-ready (class-ri (compiled "x+ \\d" :backend :thompson)))))
         (check "reverse class: an occurrence is found past ASCII and not, and the strays counted on from one call to the next"
-               '((5 2) (nil 3) (:strays 65) (7 2) (:strays 0))
+               '((5 2) (nil 3) (:strays 65) (7 2) (nil 1))
                (list (multiple-value-list (heddle::%ro-find-class class (simple "abéλ ٣ 7") 0 8 0))
                      (multiple-value-list (heddle::%ro-find-class class (simple "abéλ ٣ 7") 0 5 1))
                      (multiple-value-list (heddle::%ro-find-class class (simple "é") 0 1 64))
                      (multiple-value-list (heddle::%ro-find-class-octets class (%octets "abéλ ٣ 7") 0 11 0))
-                     ;; a sequence that the range's end cuts
+                     ;; a sequence that the range's end cuts: one U+FFFD, as
+                     ;; the decoder reads it, no member and one stray
                      (multiple-value-list (heddle::%ro-find-class-octets class (%octets "ab ٣") 0 4 0))))))))
 
 (defun test-scan-range ()
@@ -4158,7 +4169,7 @@ bc=
    as they stand in the value; and the octets are read where they lie where
    they can be, from the pattern's literal where it serves, with nothing
    consed."
-  (let ((rs (sb-ext:seed-random-state 20261015))
+  (let ((rs (host:seed-random-state 20261015))
         ;; the path measured, on whatever the run's flags
         (heddle:*regex-backend* :thompson) (heddle:*dfa-warm-work* 0)
         (heddle:*search-dfa-enabled* t) (heddle:*reverse-inner-enabled* t)
@@ -4175,7 +4186,7 @@ bc=
                      (unless s (return))
                      (push (cons s e) spans)
                      (setf from (cond ((/= s e) e)
-                                      ((< e end) (+ e (nth-value 1 (heddle::%utf8-char-at octets e))))
+                                      ((< e end) (+ e (nth-value 1 (heddle::%utf8-char-at octets e end))))
                                       (t (1+ e))))))
                  (nreverse spans)))
              (map-spans (cr octets start end)
@@ -4261,13 +4272,13 @@ bc=
                        (multiple-value-list (heddle:xpath-regex-scan-range cr o 1 2))))))
       ;; 3. where the octets are read as they lie
       (let ((dfa 0) (answered 0) (literal 0))
-        (sb-int:encapsulate 'heddle::search-dfa-span-octets 'count-calls
-                            (lambda (f &rest args)
-                              (multiple-value-bind (s e handled) (apply f args)
-                                (incf dfa) (when handled (incf answered))
-                                (values s e handled))))
-        (sb-int:encapsulate 'heddle::%reverse-inner-span-octets 'count-calls
-                            (lambda (f &rest args) (incf literal) (apply f args)))
+        (host:encapsulate 'heddle::search-dfa-span-octets 'count-calls
+                          (lambda (f &rest args)
+                            (multiple-value-bind (s e handled) (apply f args)
+                              (incf dfa) (when handled (incf answered))
+                              (values s e handled))))
+        (host:encapsulate 'heddle::%reverse-inner-span-octets 'count-calls
+                          (lambda (f &rest args) (incf literal) (apply f args)))
         (unwind-protect
              (flet ((counts (pattern text &rest flags)
                       ;; (matches, searches the DFAs were asked, answered, from the literal)
@@ -4311,12 +4322,13 @@ bc=
                                 (all-answered "\\p{L}+" (with-output-to-string (o)
                                                            (dotimes (k 20) (write-string "καλή μέρα σε όλους " o))))
                                 (all-answered "(xy)?b" "yb zb xyb"))))))
-          (sb-int:unencapsulate 'heddle::search-dfa-span-octets 'count-calls)
-          (sb-int:unencapsulate 'heddle::%reverse-inner-span-octets 'count-calls)))
-      ;; a sequence the range's END cuts short: the readings hand the octets back
+          (host:unencapsulate 'heddle::search-dfa-span-octets 'count-calls)
+          (host:unencapsulate 'heddle::%reverse-inner-span-octets 'count-calls)))
+      ;; a sequence the range's END cuts short: read in place as the decoder
+      ;; reads it (U+FFFD, no letter), not handed back
       (let* ((cr (compiled "a\\p{L}" :backend :thompson)) (o (%octets "xxaé")))
         (heddle:xpath-regex-match-p cr "zz")
-        (check "scan range: octets cut short by END are handed back by the DFAs" '(nil nil nil)
+        (check "scan range: octets cut short by END are read by the DFAs as the decoder reads them" '(nil nil t)
                (multiple-value-list (heddle::search-dfa-span-octets cr o 0 (1- (length o)) 0))))
       ;; a pattern that is one class repeated, by its own loop over the octets
       ;; (%CLASS-RUN-SPAN-OCTETS)
@@ -4349,8 +4361,8 @@ bc=
           (check "scan range: a run's least length is counted in characters, not octets"
                  '((5 9 t) (nil nil t))
                  (list (run-span "\\p{L}{2,}" (%octets "é 1 éé") 9) (run-span "\\p{L}{3,}" (%octets "é 1 éé") 9)))
-          (check "scan range: a sequence that END cuts, in a run or between two, is handed back"
-                 '((nil nil nil) (nil nil nil) (0 2 t))
+          (check "scan range: a sequence that END cuts, after a run or between two, is read as U+FFFD, no member"
+                 '((0 2 t) (nil nil t) (0 2 t))
                  (list (run-span "\\d+" (%octets "12é") 3) (run-span "\\d+" (%octets "ab中1") 4)
                        (run-span "\\d+" (%octets "12 é") 4)))
           (let* ((cr (compiled "\\d+" :backend :thompson)) (o (%octets "ab 12é")))
@@ -4358,8 +4370,8 @@ bc=
                    (multiple-value-list (heddle:xpath-regex-scan-range cr o 0 (1- (length o))))))))
       ;; and that loop is asked only where octets are read as they lie
       (let ((asked 0) (heddle:*class-run-enabled* t))
-        (sb-int:encapsulate 'heddle::%class-run-span-octets 'count-calls
-                            (lambda (f &rest args) (incf asked) (apply f args)))
+        (host:encapsulate 'heddle::%class-run-span-octets 'count-calls
+                          (lambda (f &rest args) (incf asked) (apply f args)))
         (unwind-protect
              (flet ((asks (octets)
                       (let ((cr (compiled "\\d+" :backend :thompson)))
@@ -4371,7 +4383,7 @@ bc=
                             (let ((heddle:*octet-match-enabled* nil)) (asks (%octets "a 1 b 22")))
                             (asks (make-array 8 :element-type '(unsigned-byte 8) :adjustable t
                                                 :initial-contents (coerce (%octets "a 1 b 22") 'list))))))
-          (sb-int:unencapsulate 'heddle::%class-run-span-octets 'count-calls)))
+          (host:unencapsulate 'heddle::%class-run-span-octets 'count-calls)))
       ;; every match from one call (XPATH-REGEX-MAP-RANGE)
       (let ((o (%octets "éa")) (seen '()))
         (flet ((note (s e) (push (list s e) seen)))
@@ -4484,8 +4496,8 @@ bc=
           (prose (coerce (with-output-to-string (o)
                            (dotimes (k 400) (format o "the quick brown fox ~d jumps over the lazy dog. " k)))
                          '(simple-array character (*)))))
-      (sb-int:encapsulate 'heddle::%search-reverse 'count-calls
-                          (lambda (f &rest args) (incf reads) (apply f args)))
+      (host:encapsulate 'heddle::%search-reverse 'count-calls
+                        (lambda (f &rest args) (incf reads) (apply f args)))
       (unwind-protect
            (flet ((after (pattern)
                     ;; (answer, readings back in the last of six tests, the literal off)
@@ -4497,10 +4509,10 @@ bc=
              (check "reverse inner: a literal turned away by the character before it is kept and not read back from; one read back at every word is dropped"
                     '((nil 0 nil) (nil 0 t))
                     (list (after "\\d+x") (after "\\w+ \\d+x"))))
-        (sb-int:unencapsulate 'heddle::%search-reverse 'count-calls)))
+        (host:unencapsulate 'heddle::%search-reverse 'count-calls)))
     ;; the differential: on vs off from every start, over prefixes that can
     ;; and cannot hold the literal, and inputs thick with its characters
-    (let ((rs (sb-ext:seed-random-state 83)) (checks 0) (used 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 83)) (checks 0) (used 0) (first-diff nil))
       (labels ((pick (seq) (elt seq (random (length seq) rs)))
                (spans (cr s)
                  (list (heddle:xpath-regex-match-p cr s)
@@ -4570,7 +4582,7 @@ bc=
       (check "literal groups: from the last, where only the suffix cannot hold it"
              '(:last nil nil nil)
              (mapcar #'plan '("(\\w+)=(\\d+)" "(\\w+)=(\\w+)" "(\\w+)==(\\d+)" "([a@]+)@x@(\\d)"))))
-    (let ((rs (sb-ext:seed-random-state 89)) (checks 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 89)) (checks 0) (first-diff nil))
       (labels ((pick (seq) (elt seq (random (length seq) rs)))
                (spans (cr s)
                  (loop for st from 0 to (length s)
@@ -4784,7 +4796,7 @@ bc=
    route agreeing with the backtracker over random patterns and texts, as
    strings and as octets; cl-ppcre's own boundary left as it was; and both
    refused below 4.0, in a class, and before a quantifier."
-  (let ((rs (sb-ext:seed-random-state 20261019)))
+  (let ((rs (host:seed-random-state 20261019)))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (spans (backend pattern text &rest flags)
                (mapcar (lambda (m) (cons (heddle:match-result-start m) (heddle:match-result-end m)))
@@ -4892,7 +4904,7 @@ bc=
    must agree with it, over random patterns and texts; where a pattern with
    one is routed, and that :thompson refuses it; and what is refused as
    syntax, at 4.0 and below it."
-  (let ((rs (sb-ext:seed-random-state 20261020))
+  (let ((rs (host:seed-random-state 20261020))
         ;; the backtracker's look-arounds: a lookahead that ends its pattern
         ;; would be the automaton's (TEST-REGEX40-TRAILING-LOOKAHEAD)
         (heddle:*trailing-lookahead-enabled* nil))
@@ -5043,7 +5055,7 @@ bc=
    cases; and every answer the backtracker gives, over random patterns and
    texts: scans with their groups, tests, replacements and splits, as
    strings and as octets."
-  (let ((rs (sb-ext:seed-random-state 20261021))
+  (let ((rs (host:seed-random-state 20261021))
         (heddle:*trailing-lookahead-enabled* t))
     (labels ((pick (seq) (elt seq (random (length seq) rs)))
              (simple (string) (coerce string '(simple-array character (*))))
@@ -5190,7 +5202,7 @@ bc=
                      '(simple-array character (*))))
            (count-run (f &rest args) (incf runs) (apply f args)))
       (dolist (name '(heddle::%search-forward heddle::%search-forward-octets heddle::%search-forward-octets-span))
-        (sb-int:encapsulate name 'count-calls #'count-run))
+        (host:encapsulate name 'count-calls #'count-run))
       (unwind-protect
            (flet ((asked (pattern unit how)
                     ;; (answer, whether the runs forward are as many for a long
@@ -5233,7 +5245,7 @@ bc=
                                      (list (spans cr) (multiple-value-list (heddle:xpath-regex-scan-range cr o 0 (length o)))))))
                           (equal on off))))))
         (dolist (name '(heddle::%search-forward heddle::%search-forward-octets heddle::%search-forward-octets-span))
-          (sb-int:unencapsulate name 'count-calls))))))
+          (host:unencapsulate name 'count-calls))))))
 
 ;;; counted repeats that count, and a backtracker and a program build that do
 ;;; not recurse per state (plan-0233)
@@ -5346,7 +5358,7 @@ bc=
     ;; THE DIFFERENTIAL: every countable repeat counted against every one
     ;; unrolled, on :native, answers and groups — lazy repeats, bodies that
     ;; can match empty, repeats of repeats, back-references
-    (let ((rs (sb-ext:seed-random-state 233)) (checks 0) (first-diff nil))
+    (let ((rs (host:seed-random-state 233)) (checks 0) (first-diff nil))
       (labels ((pick (seq) (elt seq (random (length seq) rs)))
                (body () (pick '("a" "b" "[ab]" "(a)" "(a|b)" "(a?)" "(a|)" "(ab|a)" "(?:a|bc)" "(b*)" "(a{1,2})" "." "((a){2})")))
                (counted ()
@@ -5458,6 +5470,351 @@ bc=
              (check (format nil "range under i, ~(~a~), warm: ~a against ~a" engine subject pattern) expected
                     (warm-match pattern subject :case-insensitive t :backend engine)))))
 
+(defun test-surrogates ()
+  "A code point with no character: CCL's CODE-CHAR answers NIL for U+D800 to
+   U+DFFF, SBCL's a character. Each place heddle makes a character of a code
+   it did not read as one answers on both (plan-1009): a UTF-8 decode of an
+   encoded surrogate reads one character, U+FFFD on every implementation
+   (decision 2375); a
+   search state's key holds NFA ids past #xD7FF; and a state's octet skip
+   asks an alphabet interval that begins at U+D800 (\\p{Cs}, \\p{C})."
+  ;; 1. the decoders: the octets ED A0 80 (U+D800) between a and b
+  (let ((octets (coerce '(97 #xED #xA0 #x80 98) '(simple-array (unsigned-byte 8) (*)))))
+    (flet ((ask (cr buffer)
+             (handler-case (and (heddle:xpath-regex-match-range-p cr buffer 0 (length buffer)) t)
+               (error (e) (princ-to-string e)))))
+      (let ((cr (compiled "^a...b$" :backend :thompson)))
+        (check "surrogates: an encoded surrogate decodes to three characters, one a maximal subpart, cold, generic, warm, and by the range matcher"
+               '(t t t t)
+               (list (ask cr octets)
+                     (ask cr (make-array 5 :element-type '(unsigned-byte 8) :adjustable t
+                                           :initial-contents octets))
+                     (progn (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\a))
+                            (ask cr octets))
+                     (handler-case (and (funcall (heddle:xpath-regex-range-matcher cr) octets 0 5) t)
+                       (error (e) (princ-to-string e))))))))
+  ;; 1b. what it decodes to: U+FFFD on every implementation, as a strict
+  ;; UTF-8 decoder reads it, one for each maximal subpart (decision 2375;
+  ;; TEST-ILL-FORMED-UTF8 counts them) -- never \p{Cs}, on SBCL either;
+  ;; and a 4-octet code past U+10FFFF the same. Anchored and searched, cold
+  ;; and warm, by the entry and by the range matcher.
+  (dolist (seq '((97 #xED #xA0 #x80 98) (97 #xED #xBF #xBF 98) (97 #xF4 #x90 #x80 #x80 98)))
+    (let ((octets (coerce seq '(simple-array (unsigned-byte 8) (*))))
+          (fffd (string (code-char #xFFFD))))
+      (check (format nil "surrogates: ~{~2,'0x~^ ~} reads U+FFFD, not \\p{Cs}: cold, warm, range matcher" (subseq seq 1 (1- (length seq))))
+             '((nil t nil t) (nil t nil t) (nil t nil t))
+             (flet ((asks (warm)
+                      (loop for pattern in (list "^a\\p{Cs}b$" (format nil "^a~a+b$" fffd) "\\p{Cs}" fffd)
+                            collect (handler-case
+                                        (let ((cr (compiled pattern :backend :thompson :captures nil)))
+                                          (when warm
+                                            (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\a)))
+                                          (and (heddle:xpath-regex-match-range-p cr octets 0 (length octets)) t))
+                                      (error (e) (princ-to-string e))))))
+               (list (asks nil) (asks t)
+                     (loop for pattern in (list "^a\\p{Cs}b$" (format nil "^a~a+b$" fffd) "\\p{Cs}" fffd)
+                           collect (handler-case
+                                       (let ((cr (compiled pattern :backend :thompson :captures nil)))
+                                         (and (funcall (heddle:xpath-regex-range-matcher cr) octets 0 (length octets)) t))
+                                     (error (e) (princ-to-string e)))))))))
+  ;; 2. a search state's key: one character an NFA id, none of them a surrogate's
+  (let ((keys (mapcar (lambda (id) (heddle::%sd-key (vector id) nil :start))
+                      '(#xD7FF #xD800 #xDBFF #xDC00 #xDFFF #xE000 #xE7FF #xE800))))
+    (check "surrogates: search-state keys for NFA ids about U+D800 are strings, all different"
+           '(t 8)
+           (list (every #'stringp keys) (length (remove-duplicates keys :test #'string=)))))
+  ;; 3. a state's octet skip over an alphabet with a class beginning at U+D800
+  (dolist (pattern '("a\\p{Cs}" "a\\p{C}" "[^\\p{Cs}]x"))
+    (let ((cr (compiled pattern :backend :thompson :captures nil))
+          (text (concatenate 'string (make-string 300 :initial-element #\b) "é中" (make-string 300 :initial-element #\b))))
+      (check (format nil "surrogates: ~a's idle state has an octet skip; searched over text past ASCII, as a string and as octets" pattern)
+             '(t nil nil)
+             (handler-case
+                 (progn
+                   (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\b))
+                   (list (let* ((sd (heddle::%search-dfas cr))
+                                (state (heddle::%sd-step sd (heddle::%sd-initial sd :start) #\b)))
+                           ;; asks each alphabet interval past ASCII, one at U+D800
+                           (heddle::octet-skip-p (heddle::%octet-skip-for sd state)))
+                         (and (heddle:xpath-regex-match-p cr text) t)
+                         (let ((o (%octets text)))
+                           (and (heddle:xpath-regex-match-range-p cr o 0 (length o)) t))))
+               (error (e) (princ-to-string e)))))))
+
+(defparameter *ill-formed-utf8*
+  ;; (octets . what the decoder reads) -- each read as (code width): one
+  ;; U+FFFD for each maximal subpart of an ill-formed sequence, the Unicode
+  ;; Standard's practice and the WHATWG decoder's (decisions 2375, 2377).
+  ;; plan-1010's nine probes first, then the maximal-subpart cases, then
+  ;; well-formed sequences at the edges of the table, which read as before.
+  '(((#xED #xA0 #x80) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1))   ; surrogate U+D800
+    ((#xED #xBF #xBF) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1))   ; surrogate U+DFFF
+    ((#xF4 #x90 #x80 #x80) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1)) ; past U+10FFFF
+    ((#xF7 #xBF #xBF #xBF) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1))
+    ((#xC0 #x80) (#xFFFD 1) (#xFFFD 1))                   ; overlong
+    ((#xE0 #x80 #x80) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1))   ; overlong
+    ((#x80) (#xFFFD 1))                                   ; lone continuation
+    ((#xE4 #xB8) (#xFFFD 2))                              ; truncated
+    ((#xFF) (#xFFFD 1))
+    ((#xE2 #x82 #x41) (#xFFFD 2) (#x41 1))                ; truncated, then A
+    ((#xF8 #x88 #x80 #x80 #x80) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1) (#xFFFD 1))
+    ((#xC1 #xBF) (#xFFFD 1) (#xFFFD 1))
+    ((#xC2) (#xFFFD 1))
+    ((#xE1 #x80 #xC2 #xA9) (#xFFFD 2) (#xA9 2))
+    ((#xF1 #x80 #x80 #xE1 #x80 #x80) (#xFFFD 3) (#x1000 3))
+    ((#xF0 #x9F #x98) (#xFFFD 3))
+    ((#xBF #xBF #xE4 #xB8 #xAD) (#xFFFD 1) (#xFFFD 1) (#x4E2D 3))
+    ((#xEF #xBF #xBD) (#xFFFD 3))                         ; U+FFFD itself
+    ((#xED #x9F #xBF) (#xD7FF 3))
+    ((#xEE #x80 #x80) (#xE000 3))
+    ((#xF4 #x8F #xBF #xBF) (#x10FFFF 4))
+    ((#xC3 #xA9 #xE4 #xB8 #xAD #xF0 #x9F #x98 #x80) (#xE9 2) (#x4E2D 3) (#x1F600 4))))
+
+(defun test-ill-formed-utf8 ()
+  "Ill-formed UTF-8 reads as a strict decoder reads it, one U+FFFD for each
+   maximal subpart, on every implementation and by every backend (decisions
+   2375, 2377): the same characters at the same octets whether the octets
+   are read where they lie or decoded first, cold or warm, from a simple
+   octet vector or any other, by the range entry, the scan, the map and the
+   range matcher. Each sequence of *ILL-FORMED-UTF8* stands between a and
+   b, and again at the range's end, cut off by it."
+  (let ((backends (append '(:thompson :native :auto)
+                          ;; the :ppcre backend where it is loaded (the fuzz suite)
+                          (and (handler-case (progn (compiled "a" :backend :ppcre) t)
+                                 (error () nil))
+                               '(:ppcre))))
+        (fffd (string (code-char #xFFFD))))
+    (dolist (entry *ill-formed-utf8*)
+      (dolist (tail '((98) ()))
+        (let* ((seq (append '(97) (first entry) tail))
+               (reads (append '((97 1)) (rest entry) (and tail '((98 1)))))
+               (simple (coerce seq '(simple-array (unsigned-byte 8) (*))))
+               (other (make-array (length seq) :element-type '(unsigned-byte 8)
+                                                :adjustable t :initial-contents seq))
+               (len (length seq))
+               (text (map 'string (lambda (r) (code-char (first r))) reads))
+               (spans (let ((at 0))
+                        (loop for (code width) in reads
+                              collect (cons at (incf at width)))))
+               (fffd-spans (loop for (code) in reads for span in spans
+                                 when (= code #xFFFD) collect span))
+               (wrong '()))
+          (flet ((map-spans (cr buffer)
+                   (let ((got '()))
+                     (heddle:xpath-regex-map-range (lambda (s e) (push (cons s e) got)) cr buffer 0 len)
+                     (nreverse got)))
+                 (scan-spans (cr buffer)
+                   (let ((from 0) (got '()))
+                     (loop (multiple-value-bind (s e) (heddle:xpath-regex-scan-range cr buffer 0 len :from from)
+                             (unless s (return (nreverse got)))
+                             (push (cons s e) got)
+                             (setf from (if (/= s e) e (1+ e)))
+                             (when (> from len) (return (nreverse got))))))))
+            (unless (string= text (heddle::%utf8-string simple 0 len))
+              (push (list :decoder (heddle::%utf8-string simple 0 len)) wrong))
+            (dolist (backend backends)
+              (dolist (octets '(t nil))
+                (let ((heddle:*octet-match-enabled* octets))
+                  (let ((dot (compiled "." :backend backend :captures nil))
+                        (lit (compiled fffd :backend backend :captures nil))
+                        (whole (compiled (concatenate 'string "^" text "$") :backend backend :captures nil)))
+                    (dolist (warm '(nil t))
+                      (when warm
+                        (dolist (cr (list dot lit whole))
+                          (heddle:xpath-regex-match-p cr (make-string 2000 :initial-element #\a))))
+                      (dolist (buffer (list simple other))
+                        (flet ((expect (what want got)
+                                 (unless (equalp want got)
+                                   (push (list backend octets warm (if (eq buffer simple) :simple :other)
+                                               what got)
+                                         wrong))))
+                          (expect :dot-map spans (map-spans dot buffer))
+                          (expect :dot-scan spans (scan-spans dot buffer))
+                          (expect :fffd-map fffd-spans (map-spans lit buffer))
+                          (expect :whole t (and (heddle:xpath-regex-match-range-p whole buffer 0 len) t))
+                          (expect :matcher t (and (funcall (heddle:xpath-regex-range-matcher whole)
+                                                           buffer 0 len)
+                                                  t))))))))))
+          (check (format nil "ill-formed UTF-8: a ~{~2,'0x~^ ~}~:[ (at the end)~; b~] reads ~d character~:p, on every backend (~{~(~a~)~^ ~})"
+                         (first entry) tail (length reads) backends)
+                 '()
+                 (reverse wrong)))))))
+
+(defun test-dfa-state-key ()
+  "The DFA intern key (plan-1010): the same set, in any order and with any
+   repeats, is the same key; each set its own; and EQUAL tables hash the keys
+   in full on every implementation, which a bit-vector key was not on CCL."
+  (let ((key #'heddle::%dfa-state-key))
+    (check "dfa key: one set, any order, any repeats, one key" t
+           (and (equal (funcall key '(3 1 2 1)) (funcall key '(1 2 3)))
+                (equal (funcall key '(2 3 1)) (funcall key '(1 2 3)))))
+    (check "dfa key: different sets, different keys; ids about U+D800 too" 10
+           (length (remove-duplicates
+                    (mapcar key '((1) (1 2) (2) () (#xD7FF) (#xD800) (#xDFFF) (#xE000) (#xE800) (#xD800 #xE000)))
+                    :test #'equal)))
+    (check "dfa key: 4000 one-id keys over 7600 ids hash to (almost) 4000 values" t
+           (> (length (remove-duplicates
+                       (loop for id from 0 by 2 below 8000 collect (sxhash (funcall key (list id))))))
+              3900))))
+
+(defun test-ascii-digits ()
+  "The grammar's digits are 0 to 9 (decision 2434): a replacement's `$N'
+   (F&O 3.1 §5.6.4: `$' followed by anything but [0-9] is FORX0004), a
+   back-reference's `\\N' (`\\' [1-9][0-9]*) and a quantifier's counts
+   (XSD Part 2's [0-9]+). Until plan-1052 each read its digits with
+   DIGIT-CHAR-P, which takes every Unicode decimal digit: `$٣' was group 3,
+   `(a)\\١' was `\\1' and `a{٣}' was three a's. The digits below are
+   Arabic-Indic (U+0660 to U+0669), written by code point."
+  (flet ((ar (n) (string (code-char (+ #x660 n)))))
+    (let ((backends (append '(:native :thompson :auto)
+                            ;; the :ppcre backend where it is loaded (the fuzz suite)
+                            (and (handler-case (progn (compiled "a" :backend :ppcre) t)
+                                   (error () nil))
+                                 '(:ppcre))))
+          (thirteen "^(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(l)(m)"))
+      (dolist (backend backends)
+        (flet ((refused (p) (handler-case (progn (compiled p :backend backend) nil)
+                              (error () t))))
+          ;; a quantifier's counts, min and max
+          (dolist (p (list (concatenate 'string "a{" (ar 3) "}")
+                           (concatenate 'string "a{" (ar 3) ",}")
+                           (concatenate 'string "a{1," (ar 3) "}")
+                           (concatenate 'string "a{1" (ar 3) "}")))
+            (check (format nil "ascii digits, ~(~a~): ~a is refused" backend p) t (refused p)))
+          ;; the ASCII counts are as they were
+          (check (format nil "ascii digits, ~(~a~): a{3}, a{1,3} unchanged" backend)
+                 '(t t nil)
+                 (handler-case
+                     (list (and (heddle:xpath-regex-match-p (compiled "^a{3}$" :backend backend) "aaa") t)
+                           (and (heddle:xpath-regex-match-p (compiled "^a{1,3}$" :backend backend) "aa") t)
+                           (and (heddle:xpath-regex-match-p (compiled "^a{1,3}$" :backend backend) "aaaa") t))
+                   (error (e) (list :refused (princ-to-string e)))))
+          ;; a back-reference, where the backend takes one (:thompson
+          ;; refuses every back-reference, so a refusal there says nothing)
+          (unless (eq backend :thompson)
+            ;; `\١' is no escape XPath regex has
+            (check (format nil "ascii digits, ~(~a~): (a)\\١ is refused" backend) t
+                   (refused (concatenate 'string "(a)\\" (ar 1))))
+            ;; a non-ASCII digit never joins `\1': `\1٣' after thirteen
+            ;; closed groups is `\1' and then the character ٣
+            (check (format nil "ascii digits, ~(~a~): \\1٣ is \\1 then ٣" backend) '(t nil)
+                   (handler-case
+                       (let ((c (compiled (concatenate 'string thirteen "\\1" (ar 3) "$")
+                                          :backend backend)))
+                         (list (and (heddle:xpath-regex-match-p
+                                     c (concatenate 'string "abcdefghijklma" (ar 3)))
+                                    t)
+                               (and (heddle:xpath-regex-match-p c "abcdefghijklmm") t)))
+                     (error (e) (list :refused (princ-to-string e)))))
+            (check (format nil "ascii digits, ~(~a~): (a)\\1 unchanged" backend) t
+                   (matches-or-refusal "^(a)\\1$" "aa" :backend backend)))
+          ;; a replacement's `$٣' is FORX0004, on the backend's own replace
+          (check (format nil "ascii digits, ~(~a~): replacement $٣ is FORX0004" backend) :forx0004
+                 (handler-case
+                     (heddle:xpath-regex-replace-all (compiled "(b)" :backend backend) "abc"
+                                                     (concatenate 'string "$" (ar 3)))
+                   (error (e) (if (search "FORX0004" (princ-to-string e)) :forx0004
+                                  (list :other (princ-to-string e))))))))
+      ;; PARSE-REPLACEMENT-PARTS, which the engine's fn:replace calls itself
+      (flet ((parts (r n) (handler-case (heddle:parse-replacement-parts r n)
+                            (error (e) (if (search "FORX0004" (princ-to-string e)) :forx0004
+                                           (list :other (princ-to-string e)))))))
+        (check "ascii digits: parts of $٣" :forx0004 (parts (concatenate 'string "$" (ar 3)) 3))
+        (check "ascii digits: parts of $1٣ with 13 groups" (list 1 (ar 3))
+               (parts (concatenate 'string "$1" (ar 3)) 13))
+        (check "ascii digits: parts of $13 with 13 groups, unchanged" '(13) (parts "$13" 13))
+        (check "ascii digits: parts of $13 with 1 group, unchanged" '(1 "3") (parts "$13" 1))))))
+
+;;; :SLOTS-OF names a class whose slot names must be the pattern's group
+;;; names: a structure (one with an :include, as the engine's xs:date is),
+;;; a standard class, and one of each whose slots are not the names.
+
+(defstruct slots-of-base year)
+
+(defstruct (slots-of-date (:include slots-of-base)) month day)
+
+(defstruct slots-of-short year month)
+
+(defclass slots-of-standard () ((year) (month) (day)))
+
+(defclass slots-of-standard-short () ((year) (month)))
+
+(defun test-slots-of ()
+  "WITH-RANGE-CAPTURES :SLOTS-OF reads a class's slot names through the MOP
+   when it expands (docs/regex-engine-scope.md N10). A structure class is
+   finalized when it is defined, and Clozure CL has no FINALIZE-INHERITANCE
+   method for one: until plan-1069 the check called it on every class, so
+   on CCL a structure (the engine's xs:date) could not be named at all. A
+   standard class is finalized by the check where it is not yet (SBCL
+   finalizes one at its first instance; this one has none)."
+  (let ((pattern '(:sequence :modeless-start-anchor
+                   (:named-register year (:greedy-repetition 4 4 :digit-class)) #\-
+                   (:named-register month (:greedy-repetition 2 2 :digit-class)) #\-
+                   (:named-register day (:greedy-repetition 2 2 :digit-class))
+                   :modeless-end-anchor-no-newline)))
+    (flet ((form (class)
+             `(heddle:with-range-captures ((year :required) (month :required) (day :required))
+                  (',pattern octets 0 (length octets) :slots-of ,class)
+                (list year month day)))
+           (outcome (thunk)
+             (handler-case (funcall thunk)
+               (heddle:capture-binding-error () :binding-error)
+               (error (e) (list (type-of e) (princ-to-string e))))))
+      (dolist (class '(slots-of-date slots-of-standard))
+        (check (format nil "slots-of ~(~a~): expands" class) :expanded
+               (outcome (lambda () (macroexpand-1 (form class)) :expanded)))
+        (check (format nil "slots-of ~(~a~): byte extents" class) '((0 . 4) (5 . 7) (8 . 10))
+               (outcome (lambda ()
+                          (funcall (compile nil `(lambda (octets) ,(form class)))
+                                   (%octets "2026-12-12"))))))
+      (dolist (class '(slots-of-short slots-of-standard-short slots-of-no-such-class))
+        (check (format nil "slots-of ~(~a~): refused" class) :binding-error
+               (outcome (lambda () (macroexpand-1 (form class)) :expanded)))))))
+
+;;; A key-weak table made on Clozure CL turns its ephemeral collector off
+;;; (src/host/ccl.lisp %EPHEMERAL-GC-OFF): CCL 1.14 x86-64 corrupts such a
+;;; table when another thread's allocation runs that collector while it is
+;;; written. On SBCL HOST:MAKE-HASH-TABLE* is MAKE-HASH-TABLE, unchanged.
+
+(defun test-weak-key-table-collector ()
+  "The first key-weak table made on CCL turns the ephemeral collector off,
+   unless the running kernel carries master's fix (host::%KERNEL-WEAK-FIX-P);
+   no other table does. On SBCL the macro expands to MAKE-HASH-TABLE as
+   written. Decision 2476."
+  (check "weak-key table: the table is key-weak" :key
+         (let ((table (host:make-hash-table* :test 'eq :weakness :key :synchronized t)))
+           #+ccl (ccl:hash-table-weak-p table)
+           #-ccl (sb-ext:hash-table-weakness table)))
+  #+ccl
+  (let ((was (ccl:egc-enabled-p)))
+    (unwind-protect
+         (progn
+           (check "weak-key table: off once heddle has loaded, unless the kernel has the fix"
+                  (host::%kernel-weak-fix-p) was)
+           (ccl:egc t)
+           (host:make-hash-table* :test 'equal :synchronized t)
+           (host:make-hash-table* :test 'eq :weakness :value)
+           (check "weak-key table: a strong or value-weak table leaves the collector on" t
+                  (ccl:egc-enabled-p))
+           (host:make-hash-table* :test 'eq :weakness :key)
+           (check "weak-key table: a key-weak table turns the collector off, unless the kernel has the fix"
+                  (host::%kernel-weak-fix-p) (ccl:egc-enabled-p))
+           (check "weak-key table: *kernel-weak-fix* NIL turns it off, T leaves it on"
+                  '(nil t)
+                  (list (progn (ccl:egc t)
+                               (let ((host::*kernel-weak-fix* nil))
+                                 (host:make-hash-table* :test 'eq :weakness :key))
+                               (ccl:egc-enabled-p))
+                        (progn (ccl:egc t)
+                               (let ((host::*kernel-weak-fix* t))
+                                 (host:make-hash-table* :test 'eq :weakness :key))
+                               (ccl:egc-enabled-p)))))
+      (ccl:egc was)))
+  #-ccl
+  (check "weak-key table: SBCL's expansion is MAKE-HASH-TABLE as written"
+         '(make-hash-table :test 'eq :weakness :key :synchronized t)
+         (macroexpand-1 '(host:make-hash-table* :test 'eq :weakness :key :synchronized t))))
+
 (defun run ()
   (let ((*pass* 0) (*fail* 0))
     (test-core)
@@ -5530,5 +5887,11 @@ bc=
     (test-scan-range)
     (test-counted-repeats)
     (test-extra-radix)
+    (test-surrogates)
+    (test-ill-formed-utf8)
+    (test-dfa-state-key)
+    (test-ascii-digits)
+    (test-slots-of)
+    (test-weak-key-table-collector)
     (format t "~&heddle: ~d passed, ~d failed~%" *pass* *fail*)
     (zerop *fail*)))

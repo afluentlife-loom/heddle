@@ -70,7 +70,7 @@
 
 (in-package #:heddle)
 
-(defstruct (octet-skip (:conc-name os-)
+(defstruct (octet-skip (:conc-name osk-)
                        (:constructor %make-octet-skip (bits lo hi wide)))
   "A set of octets for %SKIP-OCTETS to pass: the ASCII codes whose bit is
    set in BITS, and with WIDE every octet past 127. LO and HI are BITS
@@ -113,11 +113,11 @@
   (declare (type octet-skip skip) (type fixnum page) (type (simple-bit-vector 128) pbits))
   (let ((tables (make-octet-skip pbits nil))
         (paged (copy-octet-skip skip)))
-    (setf (os-pbits paged) pbits
-          (os-plo paged) (os-lo tables)
-          (os-phi paged) (os-hi tables))
+    (setf (osk-pbits paged) pbits
+          (osk-plo paged) (osk-lo tables)
+          (osk-phi paged) (osk-hi tables))
     ;; last: a reader that finds the page finds its tables
-    (setf (os-page paged) page)
+    (setf (osk-page paged) page)
     paged))
 
 (declaim (inline %skip-sixteens))
@@ -140,13 +140,13 @@
   (let ((i start))
     (declare (type fixnum i))
     #+(and heddle-simd arm64)
-    (let ((lo (sb-simd-neon:u8.16-aref (os-lo skip) 0))
-          (hi (sb-simd-neon:u8.16-aref (os-hi skip) 0))
+    (let ((lo (sb-simd-neon:u8.16-aref (osk-lo skip) 0))
+          (hi (sb-simd-neon:u8.16-aref (osk-hi skip) 0))
           (nibble (sb-simd-neon:u8.16 15))
           (zero (sb-simd-neon:u8.16 0))
           ;; an octet past 127, shifted right seven, is 1: kept, it marks
           ;; the octet a member, as a bit from the tables does
-          (past (sb-simd-neon:u8.16 (if (os-wide skip) 1 0))))
+          (past (sb-simd-neon:u8.16 (if (osk-wide skip) 1 0))))
       (flet ((out (k)
                ;; per octet of the sixteen at K: all ones where it is not
                ;; in the set
@@ -199,8 +199,8 @@
            start end (length buffer)))
   (let* ((far (%skip-sixteens skip buffer start end))
          (i far)
-         (bits (os-bits skip))
-         (wide (os-wide skip)))
+         (bits (osk-bits skip))
+         (wide (osk-wide skip)))
     (declare (type fixnum far i))
     (loop
       (when (>= i end) (return (values i far)))

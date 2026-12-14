@@ -10,6 +10,9 @@
 
 (defpackage #:heddle
   (:use #:cl)
+  ;; the host layer (src/host/, docs/host-layer.md): HOST:NAME wherever the
+  ;; host's own is not standard Common Lisp
+  (:local-nicknames (#:host #:heddle/host))
   (:export
    ;; Backend selection
    #:*regex-backend*

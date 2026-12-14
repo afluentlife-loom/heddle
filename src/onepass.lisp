@@ -176,7 +176,7 @@
       ;; 4 keys per NFA state without context (at-start, at-end); 6 with
       ;; (the previous character's kind)
       (let ((fresh (make-array (* +context-codes+ (max 1 (tp-n program))) :initial-element nil)))
-        (or (sb-ext:compare-and-swap (compiled-thompson-regex-onepass compiled) nil fresh)
+        (or (host:compare-and-swap (compiled-thompson-regex-onepass compiled) nil fresh)
             fresh))))
 
 (defun %onepass-actions (caps k w)

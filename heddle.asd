@@ -7,8 +7,7 @@
 ;;;;   heddle/tests   the test suite: (asdf:test-system "heddle")
 
 (asdf:defsystem #:heddle
-  :description "A regular-expression engine for Common Lisp with no dependencies, and the XPath and XSD dialect on it"
-  :long-description "A regular-expression engine for Common Lisp with no
+  :description "A regular-expression engine for Common Lisp with no
                 dependencies: an AST and capture table, an NFA compiler, a
                 backtracker (:native) that hands the runs of a pattern
                 needing no backtracking to the linear engine, a state-set
@@ -23,7 +22,15 @@
   :components ((:module "src"
                 :serial t
                 :components
-                ((:file "package")
+                (;; the host layer: HEDDLE/HOST and this implementation's
+                 ;; backend (docs/host-layer.md); before package.lisp, whose
+                 ;; HEDDLE calls it by the local nickname HOST
+                 (:module "host"
+                  :serial t
+                  :components ((:file "interface")
+                               (:file "sbcl" :if-feature :sbcl)
+                               (:file "ccl" :if-feature :ccl)))
+                 (:file "package")
                  (:file "ast")
                  ;; character tests as code-point ranges, and a program's
                  ;; alphabet classes; before compiler.lisp, which records them

@@ -54,7 +54,7 @@
 
 (defun %borrow-bt (compiled w)
   (let ((cached (compiled-thompson-regex-bt compiled)))
-    (if (and cached (eq cached (sb-ext:compare-and-swap (compiled-thompson-regex-bt compiled) cached nil)))
+    (if (and cached (eq cached (host:compare-and-swap (compiled-thompson-regex-bt compiled) cached nil)))
         cached
         (make-bt-scratch :row (make-array w :element-type 'fixnum)))))
 

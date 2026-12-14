@@ -65,7 +65,7 @@
 ;;; ===================================================================
 
 (defvar *regex-cache*
-  (make-hash-table :test 'equal :synchronized t)
+  (host:make-hash-table* :test 'equal :synchronized t)
   "Compiled patterns, keyed on the pattern text, the backend and every
    flag that changes the compilation.
 
@@ -465,11 +465,14 @@
                   (vector-push-extend #\\ buf) (incf i 2))
                  ((and (char= ch #\$) (< (1+ i) len) (char= (char replacement (1+ i)) #\0))
                   (flush-buf) (push 0 parts) (incf i 2))
-                 ((and (char= ch #\$) (< (1+ i) len) (digit-char-p (char replacement (1+ i))))
+                 ;; `$' and the digits 0 to 9 (ASCII-DIGIT-VALUE), never a
+                 ;; digit of another script: `$٣' falls to the FORX0004
+                 ;; branch below, and `$1٣' is group 1 then "٣" (plan-1052)
+                 ((and (char= ch #\$) (< (1+ i) len) (ascii-digit-value (char replacement (1+ i))))
                   (incf i)
                   (let ((digits (make-array 4 :element-type 'character
                                               :fill-pointer 0 :adjustable t)))
-                    (loop while (and (< i len) (digit-char-p (char replacement i)))
+                    (loop while (and (< i len) (ascii-digit-value (char replacement i)))
                           do (vector-push-extend (char replacement i) digits) (incf i))
                     (let* ((num-str (coerce digits 'simple-string))
                            (used 0))

@@ -527,6 +527,16 @@
     (validate-property-name ps name)
     (make-rx-property :name name :negated-p negated)))
 
+(defun ascii-digit-value (ch)
+  "CH's value when it is one of the digits 0 to 9, else NIL — never a digit
+   of another script. The grammar's digits are [0-9]: a back-reference's
+   `\\' [1-9][0-9]* (F&O 3.1 §5.6.1), a quantifier's counts (XSD Part 2's
+   [0-9]+), and a replacement's `$N' (F&O 3.1 §5.6.4: `$' followed by
+   anything else is FORX0004). DIGIT-CHAR-P takes every Unicode decimal
+   digit, so until plan-1052 `(a)\\١' was `\\1', `a{٣}' was three a's and
+   `$٣' named group 3 (decision 2434)."
+  (and ch (char<= #\0 ch #\9) (- (char-code ch) (char-code #\0))))
+
 (defun parse-escape (ps)
   "Parse \\ followed by escape sequence."
   (ps-advance ps)  ; skip backslash
@@ -549,7 +559,7 @@
       ;; Backreference (digit)
       (t
        (cond
-         ((digit-char-p ch)
+         ((ascii-digit-value ch)
           ;; Two questions, asked in this order (F&O 3.1 §5.6.1.4):
           ;;
           ;; 1. HOW MANY DIGITS. Further digits join the reference "if
@@ -570,9 +580,11 @@
           ;; question 1, so `(a)…(j)(k\11)` stopped at the closed group 1
           ;; and read `\1` then "1" — valid — where the spec reads `\11`
           ;; and refuses it (QT3 fn-matches-37/38, fn-matchesErr-5).
-          (let ((idx (digit-char-p ch)))
-            (loop while (and (not (ps-at-end ps)) (digit-char-p (ps-peek ps)))
-                  for wider = (+ (* 10 idx) (digit-char-p (ps-peek ps)))
+          ;; Its digits are 0 to 9 (ASCII-DIGIT-VALUE): `\١' is no escape,
+          ;; and `\1٣' is `\1' then "٣".
+          (let ((idx (ascii-digit-value ch)))
+            (loop while (and (not (ps-at-end ps)) (ascii-digit-value (ps-peek ps)))
+                  for wider = (+ (* 10 idx) (ascii-digit-value (ps-peek ps)))
                   while (<= wider (parse-state-group-count ps))
                   do (setf idx wider) (ps-advance ps))
             (unless (member idx (parse-state-closed-groups ps))
@@ -748,7 +760,7 @@
           (setf max min))  ; {n} = exactly n
          ((and (not (ps-at-end ps)) (char= (ps-peek ps) #\,))
           (ps-advance ps)  ; skip comma
-          (if (and (not (ps-at-end ps)) (digit-char-p (ps-peek ps)))
+          (if (and (not (ps-at-end ps)) (ascii-digit-value (ps-peek ps)))
               (progn (setf max (parse-integer-from ps))
                      (ps-expect ps #\}))
               (progn (setf max nil)  ; {n,} = n or more
@@ -764,9 +776,12 @@
       (make-rx-quantifier :body body :min min :max max :lazy-p lazy))))
 
 (defun parse-integer-from (ps)
-  "Parse a non-negative integer from the current position."
-  (let ((digits nil))
-    (loop while (and (not (ps-at-end ps)) (digit-char-p (ps-peek ps)))
-          do (push (ps-advance ps) digits))
-    (unless digits (error "XPath regex: expected integer at position ~D" (parse-state-pos ps)))
-    (parse-integer (coerce (nreverse digits) 'string))))
+  "Parse a non-negative integer from the current position: a quantifier's
+   count, XSD Part 2's [0-9]+ — digits 0 to 9 only (ASCII-DIGIT-VALUE), so
+   `a{٣}' and `a{1٣}' are refused, not read as {3} and {13}."
+  (let ((n nil))
+    (loop for d = (and (not (ps-at-end ps)) (ascii-digit-value (ps-peek ps)))
+          while d
+          do (ps-advance ps) (setf n (+ (* 10 (or n 0)) d)))
+    (unless n (error "XPath regex: expected integer at position ~D" (parse-state-pos ps)))
+    n))

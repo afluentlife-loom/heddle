@@ -138,7 +138,7 @@
   ;; the program reads context (see above): states carry PREV
   (context nil)
   (multiline nil)
-  (table (make-hash-table :test 'equal :synchronized t))
+  (table (host:make-hash-table* :test 'equal :synchronized t))
   ;; initial states by PREV, cached; dropped on a clear
   (starts (make-array +context-codes+ :initial-element nil))
   ;; the same for a run anchored at its start (%SD-ANCHORED-INITIAL): the
@@ -212,16 +212,18 @@
 
 (defun %sd-borrow-sim (sd)
   (let ((cached (sd-sim sd)))
-    (if (and cached (eq cached (sb-ext:compare-and-swap (sd-sim sd) cached nil)))
+    (if (and cached (eq cached (host:compare-and-swap (sd-sim sd) cached nil)))
         cached
         (make-simulation (sd-program sd)))))
 
 (defun %sd-key (raw seeding prev)
   "RAW, SEEDING and PREV as a string, which EQUAL hashes in full: a flags
-   character, then one character per NFA id."
+   character, then one character per NFA id (%ID-CHAR, which moves an id from
+   #xD800 up past the surrogates)."
   (let ((key (make-string (1+ (length raw)))))
     (setf (char key 0) (code-char (+ (if seeding 1 0) (* 2 (%context-code prev)))))
-    (loop for id across raw for i from 1 do (setf (char key i) (code-char id)))
+    (loop for id across raw for i from 1
+          do (setf (char key i) (%id-char id)))
     key))
 
 (defun %sd-close (sd sim raw seeding input pos len)
@@ -432,12 +434,15 @@
    there? Each of the alphabet's intervals is asked by one character, its
    first or U+0080 if that is later: an interval's characters are one
    class, and step alike. (An interval that ends before U+0080 so asks
-   U+0080 again, which is some other interval's, and changes nothing.)"
+   U+0080 again, which is some other interval's, and changes nothing.
+   Nor does an interval with no character, the surrogates' on CCL: it asks
+   the next character there is (%FIRST-CHAR-FROM), another interval's, and
+   text cannot hold one of its own.)"
   (declare (type sd-state state))
   (let ((starts (alpha-starts (sd-alphabet sd))))
     (dotimes (j (length starts) t)
       (multiple-value-bind (next accepted)
-          (%sd-step sd state (code-char (max (aref starts j) 128)))
+          (%sd-step sd state (%first-char-from (max (aref starts j) 128)))
         (unless (and (eq next state) (not accepted))
           (return nil))))))
 
@@ -480,7 +485,7 @@
    alphabets is passed in the first's."
   (declare (type sd-state state) (type simple-vector vec) (type octet-skip skip)
            (type simple-string input) (type fixnum slot j end))
-  (if (not (minusp (os-page skip)))
+  (if (not (minusp (osk-page skip)))
       j
       (flet ((stays-p (ch)
                (multiple-value-bind (next accepted) (%sd-step sd state ch)
@@ -738,7 +743,7 @@
                   (setf pos (%skip-chars set input pos end))
                   ;; stopped by a character past ASCII: by the set's page,
                   ;; made now if it has none
-                  (when (and (< pos end) (>= (char-code (schar input pos)) 128) (not (os-wide set)))
+                  (when (and (< pos end) (>= (char-code (schar input pos)) 128) (not (osk-wide set)))
                     (setf pos (%skip-chars-past-page sd state vec slot set input pos end)))))
               (setf (values pos conclusive) (%skip-run sd state skip input pos end)))
             ;; the probe: counts shared by every thread, so only roughly
@@ -811,14 +816,14 @@
                                                  (%octet-skip-for sd (svref v nc)))))
                              (j (%skip-chars skip input pos end)))
                         (declare (type fixnum j))
-                        (when (and (< j end) (>= (char-code (schar input j)) 128) (not (os-wide skip)))
+                        (when (and (< j end) (>= (char-code (schar input j)) 128) (not (osk-wide skip)))
                           (setf j (%skip-chars-past-page sd (svref v nc) v (+ nc 3) skip input j end)))
                         ;; and what the skip found is kept two ways: for
                         ;; this search's next look, in GAP and HOME; for
                         ;; the DFA's next search, in its LOOK-FIRST
                         ;; (a set with a page costs twice the work to pass by,
                         ;; so half as much is counted as passed)
-                        (%skip-kept sd (if (minusp (os-page skip)) (- j pos) (ash (- j pos) -1))
+                        (%skip-kept sd (if (minusp (osk-page skip)) (- j pos) (ash (- j pos) -1))
                                     v gap home)
                         (setf pos j)))
                     ;; the state this look found, skipped from or not: one
@@ -1133,7 +1138,7 @@
         (setf (nfa-state-next1 (nfa-fragment-accept frag)) accept)
         (let* ((program (nfa->thompson-program (nfa-fragment-start frag)))
                (sd (make-search-dfa :program program :mode :longest :alphabet alphabet)))
-          (or (sb-ext:compare-and-swap (ri-sd ri) nil sd) sd)))))
+          (or (host:compare-and-swap (ri-sd ri) nil sd) sd)))))
 
 (defun %ro-first-vec (rev)
   "The vector of the state REV, a literal's prefix reversed, begins its
@@ -1393,8 +1398,8 @@
   "%RO-FIND-CLASS over UTF-8 octets, (values index strays), the index that
    of the member's first octet. An octet past ASCII the passing stops at
    begins a sequence (the passing began at one, and goes on from the end of
-   each): it is decoded and asked. :STRAYS too where a sequence runs past
-   END, which the caller's forward reading is left to judge."
+   each): it is decoded and asked, ill-formed octets as the decoder reads
+   them (%UTF8-CHAR-AT), and the passing goes on from the decoder's width."
   (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum from end strays))
   (let ((skip (car class)) (charset (cdr class)))
     (loop
@@ -1403,9 +1408,9 @@
         (when (>= i end) (return (values nil strays)))
         (let ((b (aref buffer i)))
           (when (< b 128) (return (values i strays)))
-          (let ((width (cond ((< b #xE0) 2) ((< b #xF0) 3) (t 4))))
-            (when (> (+ i width) end) (return (values :strays strays)))
-            (when (charset-member-p charset (char-code (%utf8-char-at buffer i)))
+          (multiple-value-bind (ch width) (%utf8-char-at buffer i end)
+            (declare (type fixnum width))
+            (when (charset-member-p charset (char-code ch))
               (return (values i strays)))
             (when (> (incf strays) +ro-class-strays+) (return (values :strays strays)))
             (setf from (+ i width))))))))
@@ -1581,8 +1586,8 @@
                                                   :alphabet (program-alphabet reverse)
                                                   :context (tp-context-asserts reverse)
                                                   :multiline multiline)))
-                    (won (or (sb-ext:compare-and-swap (compiled-thompson-regex-search compiled)
-                                                      nil fresh)
+                    (won (or (host:compare-and-swap (compiled-thompson-regex-search compiled)
+                                                    nil fresh)
                              fresh)))
                (values (car won) (cdr won))))))))
 
@@ -1700,12 +1705,9 @@
                (declare (type (unsigned-byte 8) b) (type fixnum width k))
                (if (< b 128)
                    (setf k (aref ascii b))
-                   (progn
-                     (setf width (cond ((< b #xE0) 2) ((< b #xF0) 3) (t 4)))
-                     ;; a sequence cut short by END: the decoder's to answer
-                     (when (> (+ i width) end) (return (values nil nil)))
-                     (setf ch (%utf8-char-at buffer i)
-                           k (char-class-id alphabet ch))))
+                   ;; the character the decoder reads, ill-formed octets too
+                   (multiple-value-bind (c w) (%utf8-char-at buffer i end)
+                     (setf ch c width w k (char-class-id alphabet c))))
                (let ((next (svref v k)) (accepted nil))
                  (if next
                      (setf accepted (if context
@@ -1775,9 +1777,15 @@
                              (= (logand (aref buffer j) #xC0) #x80)
                              (< (- i j) 4))
                   do (decf j))
+            ;; a WELL-FORMED sequence only, whole before I: the decoder reads
+            ;; it so whatever follows, and from its lead, which is where a
+            ;; forward reading stands. Ill-formed octets, whose reading may
+            ;; hang on what follows them, are left to the forward reading.
             (let ((lead (aref buffer j)))
               (when (= (- i j) (cond ((< lead #xC0) 0) ((< lead #xE0) 2) ((< lead #xF0) 3) (t 4)))
-                (values (%utf8-char-at buffer j) j))))))))
+                (multiple-value-bind (char width) (%utf8-char-at buffer j i)
+                  (when (= width (- i j))
+                    (values char j))))))))))
 
 (defun %search-reverse-octets (sd buffer floor e)
   "A place at or after FLOOR from which SD's pattern matches the UTF-8
@@ -1861,13 +1869,9 @@
          (v (sds-vec
              (%sd-initial sd (cond ((= e len) :start)
                                    ((not context) :any)
-                                   ;; the character the match ends before:
-                                   ;; whole, or the octets are not ours to read
-                                   ((> (+ e (let ((b (aref buffer e)))
-                                              (cond ((< b #x80) 1) ((< b #xE0) 2) ((< b #xF0) 3) (t 4))))
-                                       len)
-                                    (return-from %search-reverse-octets-span (values nil nil)))
-                                   (t (%context-kind (%utf8-char-at buffer e))))))))
+                                   ;; the character the match ends before, as
+                                   ;; the decoder reads it
+                                   (t (%context-kind (%utf8-char-at buffer e len))))))))
     (if (null v)
         (values nil nil)
         (let* ((alphabet (sd-alphabet sd))
@@ -1909,9 +1913,9 @@
    both make them: equal, either kept)."
   (let ((made (or (ri-octets ri)
                   (let* ((literal (ri-literal ri))
-                         (fresh (cons (sb-ext:string-to-octets literal :external-format :utf-8)
-                                      (length (sb-ext:string-to-octets literal :external-format :utf-8
-                                                                               :end (ri-anchor ri))))))
+                         (fresh (cons (host:string-to-octets literal :external-format :utf-8)
+                                      (length (host:string-to-octets literal :external-format :utf-8
+                                                                             :end (ri-anchor ri))))))
                     (%publish (ri-octets ri) fresh)
                     fresh))))
     (values (car made) (cdr made))))
@@ -1952,6 +1956,10 @@
    sequences): the caller's forward search answers, or hands them back in
    its turn."
   (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum start end))
+  ;; a literal holding U+FFFD stands where ill-formed octets do too, which a
+  ;; search for its octets does not find: the forward search's to answer
+  (unless (or (ri-class-pending ri) (%octet-safe-literal-p (ri-literal ri)))
+    (return-from %reverse-other-match-p-octets (values nil nil)))
   (let* ((class (and (ri-class-pending ri)
                      (or (%ro-class-ready ri)
                          (return-from %reverse-other-match-p-octets (values nil nil)))))
@@ -2004,8 +2012,7 @@
           ;; next search for one must begin at a sequence's first octet
           (setf from (if class
                          (+ (the fixnum i)
-                            (let ((b (aref buffer (the fixnum i))))
-                              (cond ((< b #x80) 1) ((< b #xE0) 2) ((< b #xF0) 3) (t 4))))
+                            (the fixnum (nth-value 1 (%utf8-char-at buffer i end))))
                          (1+ (the fixnum i)))))))))
 
 (defun %octet-literals (cr)
@@ -2018,8 +2025,10 @@
         (let* ((prefilter (compiled-thompson-regex-prefilter cr))
                (octets (and prefilter
                             (loop for literal in (list (pf-prefix prefilter) (pf-inner prefilter))
-                                  when literal
-                                    collect (sb-ext:string-to-octets literal :external-format :utf-8)))))
+                                  ;; not one holding U+FFFD, which ill-formed
+                                  ;; octets read as too (%OCTET-SAFE-LITERAL-P)
+                                  when (and literal (%octet-safe-literal-p literal))
+                                    collect (host:string-to-octets literal :external-format :utf-8)))))
           (%publish (compiled-thompson-regex-octet-literals cr) octets)
           octets))))
 
@@ -2056,6 +2065,10 @@
    the first value a FROM to go on from by the plain search, where the
    reading has passed the range's length, as %REVERSE-INNER-SPAN gives up."
   (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum start end from))
+  ;; a literal holding U+FFFD stands where ill-formed octets do too, which a
+  ;; search for its octets does not find: the decoder's to answer
+  (unless (%octet-safe-literal-p (ri-literal ri))
+    (return-from %reverse-inner-span-octets (values nil nil nil)))
   (let ((rev (%ri-prefix-sd ri (sd-alphabet fwd)))
         (floor from)
         (budget (- end from))
@@ -2091,10 +2104,12 @@
           (when (minusp budget)
             (setf (ri-off ri) t)
             ;; on from the next character's first octet, before which no
-            ;; match starts
-            (loop while (and (< floor end) (= #x80 (logand (aref buffer floor) #xC0)))
-                  do (incf floor))
-            (return (values floor nil :from))))))))
+            ;; match starts: past the occurrence's first character, as the
+            ;; decoder reads it (a continuation octet after it is a
+            ;; character of its own, U+FFFD)
+            (return (values (+ (the fixnum i)
+                               (the fixnum (nth-value 1 (%utf8-char-at buffer i end))))
+                            nil :from))))))))
 
 (defconstant +start-skip-probe+ 64
   "Skips at a span search's start that a DFA tries before their probe
@@ -2185,30 +2200,20 @@
    BUFFER[START, END) decoded into CR's scratch string, as the range entry's
    are (%MATCH-RANGE-DECODED), the first match at or after FROM found there
    as a string's is (THOMPSON-RUN), and its two places counted back to
-   octets. A character's octets are counted by its lead octet, as the
-   decoder counts them."
+   octets by the decoder's widths (%UTF8-OCTET-AFTER), ill-formed octets
+   too."
   (declare (type fixnum start end from))
-  (flet ((width (i)
-           (let ((b (aref buffer i)))
-             (cond ((< b #x80) 1) ((< b #xE0) 2) ((< b #xF0) 3) (t 4)))))
-    (let* ((scratch (%borrow-scratch cr (- end start)))
-           (count (%decode-utf8-into buffer start end scratch))
-           ;; the characters before FROM
-           (char-from (let ((i start) (n 0))
-                        (declare (type fixnum i n))
-                        (loop while (< i from) do (incf i (width i)) (incf n))
-                        n)))
-      (multiple-value-bind (ms me) (thompson-run cr scratch char-from count)
-        ;; returned after the last read of it (see %MATCH-RANGE-DECODED)
-        (%return-scratch cr scratch)
-        (when ms
-          ;; the octet MS characters in, and on from there to ME
-          (let ((i start))
-            (declare (type fixnum i))
-            (dotimes (k (the fixnum ms)) (incf i (width i)))
-            (let ((s i))
-              (dotimes (k (- (the fixnum me) (the fixnum ms))) (incf i (width i)))
-              (values s i))))))))
+  (let* ((scratch (%borrow-scratch cr (- end start)))
+         (count (%decode-utf8-into buffer start end scratch))
+         ;; the characters before FROM
+         (char-from (%utf8-char-count buffer start from end)))
+    (multiple-value-bind (ms me) (thompson-run cr scratch char-from count)
+      ;; returned after the last read of it (see %MATCH-RANGE-DECODED)
+      (%return-scratch cr scratch)
+      (when ms
+        ;; the octet MS characters in, and on from there to ME
+        (let ((s (%utf8-octet-after buffer start end ms)))
+          (values s (%utf8-octet-after buffer s end (- (the fixnum me) (the fixnum ms)))))))))
 
 (defun %scan-range-octets (cr buffer start end from)
   "(values match-start match-end handled-p): the first match of CR at or
@@ -2296,10 +2301,12 @@
         (if (%dfa-eligible-p cr)
             (%dfa-match-p-octets cr buffer start end)
             ;; as %MATCH-P-SPAN: a literal set first, when the regex has one
-            (let ((ls (and *literal-set-enabled* (compiled-thompson-regex-literal-set cr)
-                           (%literal-set-for cr))))
-              (if ls
-                  (values (and (%octet-set-find (%ls-octet-set ls) buffer start end) t) t)
+            (let* ((ls (and *literal-set-enabled* (compiled-thompson-regex-literal-set cr)
+                            (%literal-set-for cr)))
+                   ;; none where a literal holds U+FFFD (%LS-OCTET-SET)
+                   (os (and ls (%ls-octet-set ls))))
+              (if os
+                  (values (and (%octet-set-find os buffer start end) t) t)
                   (let ((fwd (%search-dfas cr)))
                     (cond ((null fwd) (values nil nil))
                           ((loop for needle in (%octet-literals cr)

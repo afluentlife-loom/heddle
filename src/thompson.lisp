@@ -338,7 +338,7 @@
                              (append charsets (and (tp-context-asserts program) (context-charsets)))
                              :test #'equalp)))))
           ;; %PUBLISH's release, written out: the macro is defined below
-          (sb-thread:barrier (:write))
+          (host:barrier (:write))
           (setf (tp-alphabet program) built)
           built))))
 
@@ -582,7 +582,7 @@
    its pointer is published. DMB ISHST on arm64."
   (let ((v (gensym "V")))
     `(let ((,v ,value))
-       (sb-thread:barrier (:write))
+       (host:barrier (:write))
        (setf ,place ,v))))
 
 ;;; ===================================================================
@@ -1071,7 +1071,7 @@
                        (when (charset-member-p charset code) (setf (sbit bits code) 1)))
                      (setf (cr-charset run) charset
                            (cr-ranges run) (%class-ranges bits charset))
-                     (sb-thread:barrier (:write))
+                     (host:barrier (:write))
                      (setf (cr-ascii run) bits)
                      bits)))))))
 
@@ -1092,7 +1092,7 @@
                        (when (charset-member-p (cr-charset run) (aref starts i))
                          (setf (sbit bits (aref (alpha-classes alphabet) i)) 1))))))
         (setf (cr-alphabet run) alphabet)
-        (sb-thread:barrier (:write))
+        (host:barrier (:write))
         (setf (cr-classes run) classes)))
     (if classes
         (= 1 (sbit classes (char-class-id (cr-alphabet run) ch)))
@@ -1178,7 +1178,8 @@
    made on the run's first search here), which stops at a member or at an
    octet past ASCII, and the asking goes on from there.
 
-   HANDLED-P is NIL when a sequence runs past END: the caller decodes."
+   HANDLED-P is always true: ill-formed octets and a sequence cut short by
+   END are read as the decoder reads them (%UTF8-CHAR-AT)."
   (declare (type class-run run) (type simple-bit-vector ascii)
            (type (simple-array (unsigned-byte 8) (*)) buffer)
            (type fixnum start end) (optimize speed))
@@ -1191,15 +1192,13 @@
     (declare (type fixnum min pos))
     (macrolet ((member-at (width)
                  ;; whether the character at POS is in the class, WIDTH set
-                 ;; to its octets; out of the function where they pass END
+                 ;; to its octets as the decoder reads them
                  `(let ((b (aref buffer pos)))
                     (if (< b 128)
                         (progn (setf ,width 1) (= 1 (sbit ascii b)))
-                        (progn
-                          (setf ,width (cond ((< b #xE0) 2) ((< b #xF0) 3) (t 4)))
-                          (when (> (+ pos ,width) end)
-                            (return-from %class-run-span-octets (values nil nil nil)))
-                          (%class-run-wide-p compiled run (%utf8-char-at buffer pos)))))))
+                        (multiple-value-bind (ch w) (%utf8-char-at buffer pos end)
+                          (setf ,width w)
+                          (%class-run-wide-p compiled run ch))))))
       (let ((width 1))
         (declare (type fixnum width))
         (loop
@@ -1636,7 +1635,7 @@
    correct regardless of how rare the race is."
   (let ((cached (compiled-thompson-regex-scratch compiled)))
     (if (and cached (>= (length cached) needed)
-             (eq cached (sb-ext:compare-and-swap
+             (eq cached (host:compare-and-swap
                          (compiled-thompson-regex-scratch compiled) cached nil)))
         cached
         (make-string (max needed 64)))))
@@ -1651,10 +1650,11 @@
   "Decode BUFFER[START,END) into SCRATCH. Returns the character count.
 
    ASCII — which is every XSD date, number, name and enumeration — is
-   one compare and one CODE-CHAR per byte. The multi-byte branches are
-   the same arithmetic the scanner's %UTF8-CHAR does; they are repeated
-   rather than shared because /regex must not depend on /dom, whose
-   copy lives there. A dependency edge in that direction would put the
+   one compare and one CODE-CHAR per byte. Anything longer is heddle's
+   one decoder's (%UTF8-DECODE, charset.lisp): one U+FFFD for each
+   maximal subpart of an ill-formed sequence, the same on every
+   implementation. /regex must not depend on /dom, whose scanner has a
+   decoder of its own: a dependency edge in that direction would put the
    regex engine downstream of the XML tree, which is backwards."
   (declare (type fixnum start end) (type simple-string scratch))
   ;; The usual buffer is a simple octet vector: decode it with its type
@@ -1666,25 +1666,10 @@
   (let ((i start) (n 0))
     (declare (type fixnum i n))
     (loop while (< i end)
-          do (let ((b (aref buffer i)))
-               (declare (type (unsigned-byte 8) b))
-               (multiple-value-bind (code width)
-                   (cond ((< b #x80) (values b 1))
-                         ((< b #xE0) (values (logior (ash (logand b #x1F) 6)
-                                                     (logand (aref buffer (+ i 1)) #x3F))
-                                             2))
-                         ((< b #xF0) (values (logior (ash (logand b #x0F) 12)
-                                                     (ash (logand (aref buffer (+ i 1)) #x3F) 6)
-                                                     (logand (aref buffer (+ i 2)) #x3F))
-                                             3))
-                         (t (values (logior (ash (logand b #x07) 18)
-                                            (ash (logand (aref buffer (+ i 1)) #x3F) 12)
-                                            (ash (logand (aref buffer (+ i 2)) #x3F) 6)
-                                            (logand (aref buffer (+ i 3)) #x3F))
-                                    4)))
-                 (setf (schar scratch n) (code-char code))
-                 (incf n)
-                 (incf i width))))
+          do (multiple-value-bind (char width) (%utf8-char-at* buffer i end)
+               (setf (schar scratch n) char)
+               (incf n)
+               (incf i (the fixnum width))))
     n))
 
 (defun %decode-utf8-octets (buffer start end scratch)
@@ -1696,26 +1681,12 @@
     (declare (type fixnum i n))
     (loop while (< i end)
           do (let ((b (aref buffer i)))
-               (cond ((< b #x80)
-                      (setf (schar scratch n) (code-char b))
-                      (incf i))
-                     ((< b #xE0)
-                      (setf (schar scratch n)
-                            (code-char (logior (ash (logand b #x1F) 6) (logand (aref buffer (+ i 1)) #x3F))))
-                      (incf i 2))
-                     ((< b #xF0)
-                      (setf (schar scratch n)
-                            (code-char (logior (ash (logand b #x0F) 12)
-                                               (ash (logand (aref buffer (+ i 1)) #x3F) 6)
-                                               (logand (aref buffer (+ i 2)) #x3F))))
-                      (incf i 3))
-                     (t
-                      (setf (schar scratch n)
-                            (code-char (logior (ash (logand b #x07) 18)
-                                               (ash (logand (aref buffer (+ i 1)) #x3F) 12)
-                                               (ash (logand (aref buffer (+ i 2)) #x3F) 6)
-                                               (logand (aref buffer (+ i 3)) #x3F))))
-                      (incf i 4)))
+               (if (< b #x80)
+                   (progn (setf (schar scratch n) (code-char b))
+                          (incf i))
+                   (multiple-value-bind (char width) (%utf8-char-at buffer i end)
+                     (setf (schar scratch n) char)
+                     (incf i (the fixnum width))))
                (incf n)))
     n))
 
@@ -1748,7 +1719,9 @@
 (defmethod xpath-regex-match-range-p ((cr compiled-thompson-regex) buffer start end)
   ;; The octets where they lie, when that can answer (%MATCH-P-OCTETS,
   ;; search-dfa.lisp): no string decoded at all. Else by the regex's
-  ;; scratch string (%MATCH-RANGE-DECODED).
+  ;; scratch string (%MATCH-RANGE-DECODED). Bounds outside BUFFER, or not
+  ;; fixnums, are a TYPE-ERROR here (%CHECK-RANGE), before either reads.
+  (%check-range buffer start end)
   (multiple-value-bind (hit handled) (%match-p-octets cr buffer start end)
     (if handled
         hit
@@ -1837,7 +1810,7 @@
              :raw (make-array n :element-type 'fixnum)
              :closed (make-array n :element-type 'fixnum)
              :use-dfa-p (%dfa-eligible-p compiled)
-             :owner sb-thread:*current-thread*)))
+             :owner host:*current-thread*)))
     (stepper-reset s)
     s))
 
@@ -1845,11 +1818,11 @@
   "One EQ compare — the whole cost of refusing cross-thread use rather
    than making it safe. See the OWNER slot's comment for why a lock is
    the wrong trade here."
-  (unless (eq sb-thread:*current-thread* (regex-stepper-owner s))
+  (unless (eq host:*current-thread* (regex-stepper-owner s))
     (error "~A: this regex stepper was created by thread ~A and may ~
             not be fed, reset or finished from ~A — steppers are ~
             single-owner; make a separate one per thread"
-           who (regex-stepper-owner s) sb-thread:*current-thread*)))
+           who (regex-stepper-owner s) host:*current-thread*)))
 
 (defun stepper-reset (s)
   "Return S to the state before any input. The simulation is kept, so
@@ -2082,14 +2055,35 @@
   ;; its ACCEPT-OPEN-P — one load a step, where TRANS was two
   (vec nil))
 
-(defun %dfa-state-key (program raw-ids)
-  "A canonical, EQUAL-comparable identity for RAW-IDS: a bit-vector
-   over the program's state ids. Two different lists naming the same
-   SET intern to the same DFA state, which is the point of interning —
-   CL's EQUAL descends bit-vectors structurally, so no custom hash is
-   needed."
-  (let ((v (make-array (tp-n program) :element-type 'bit :initial-element 0)))
-    (dolist (id raw-ids v) (setf (sbit v id) 1))))
+(declaim (inline %id-char))
+
+(defun %id-char (id)
+  "NFA id ID as one character of a state key (%DFA-STATE-KEY, %SD-KEY). An id
+   from #xD800 up is moved past the surrogates (#x800 on), whose codes have no
+   character on CCL: one-to-one still, and a character on every
+   implementation."
+  (code-char (if (< id #xD800) id (+ id #x800))))
+
+(defun %dfa-state-key (raw-ids)
+  "A canonical, EQUAL-comparable identity for the SET RAW-IDS: a string of
+   its ids ascending, one character an id (%ID-CHAR), so two lists naming
+   the same set intern to the same DFA state. A string because EQUAL hashes
+   a string in full on every implementation. It was a bit-vector over the
+   program's ids, and CCL 1.14's SXHASH of a bit-vector reads only its first
+   few bits: a pattern unrolled to thousands of states interned along one
+   collision chain, ^a{6899}$ 33 s a match where SBCL took 3 ms
+   (plan-1009). Measured 2026-12-10: ^a{1500}$ compiled and matched, CCL
+   2154 ms -> 7.9, SBCL 2.6 -> 1.7; a date's pattern within 1% on SBCL."
+  (let* ((ids (if (loop for (a b) on raw-ids always (or (null b) (< a b)))
+                  raw-ids
+                  (sort (copy-list raw-ids) #'<)))
+         (key (make-string (loop for (a b) on ids count (not (eql a b)))))
+         (i 0))
+    (loop for (id next) on ids
+          unless (eql id next)
+            do (setf (char key i) (%id-char id))
+               (incf i))
+    key))
 
 (defun %borrow-sim (compiled program)
   "Shared discipline with THOMPSON-RUN's borrow (see there for the CAS
@@ -2098,7 +2092,7 @@
    concurrent match, so it needs the same guarantee."
   (let ((cached (compiled-thompson-regex-sim compiled)))
     (if (and cached
-             (eq cached (sb-ext:compare-and-swap
+             (eq cached (host:compare-and-swap
                          (compiled-thompson-regex-sim compiled) cached nil)))
         cached
         (make-simulation program))))
@@ -2196,14 +2190,14 @@
    DFAS-EXTRA) carry the actual steady-state read traffic and are
    deliberately NOT behind this lock (see their own comment)."
   (or (compiled-thompson-regex-dfa-states compiled)
-      (let ((fresh (make-hash-table :test 'equal :synchronized t)))
+      (let ((fresh (host:make-hash-table* :test 'equal :synchronized t)))
         ;; COMPARE-AND-SWAP returns the OLD value, not a boolean, which
         ;; makes this one-liner exactly the get-or-set it looks like:
         ;; if the slot was NIL the swap took (old=NIL, so the OR falls
         ;; through to FRESH — which is now what the slot holds); if
         ;; another thread already won, the swap is a no-op and the
         ;; returned old value IS that thread's table.
-        (or (sb-ext:compare-and-swap
+        (or (host:compare-and-swap
              (compiled-thompson-regex-dfa-states compiled) nil fresh)
             fresh))))
 
@@ -2211,7 +2205,7 @@
   "The cached DFA-STATE naming the SET RAW-IDS, building and interning
    it on first sight. See +DFA-STATE-BUDGET+ for the cap."
   (let* ((table (%dfa-table compiled))
-         (key (%dfa-state-key program raw-ids)))
+         (key (%dfa-state-key raw-ids)))
     (or (gethash key table)
         ;; Two threads can both miss on KEY and both build a
         ;; DFA-STATE for it — %DFA-COMPUTE-STATE is a pure function of
@@ -2277,7 +2271,7 @@
   (macrolet ((level (place size initial)
                `(or ,place
                     (let ((new (make-array ,size :initial-element ,initial)))
-                      (or (sb-ext:compare-and-swap ,place nil new) new)))))
+                      (or (host:compare-and-swap ,place nil new) new)))))
     (let* ((top (level (dfas-extra state) #.(ceiling char-code-limit 16384) nil))
            (mid (level (svref top (ash code -14)) 128 nil))
            (page (level (svref mid (ldb (byte 7 7) code)) 128 :unbuilt)))
@@ -2367,7 +2361,7 @@
 
 ;; its expansion kept, for XPATH-REGEX-MATCH-P to inline (below); the
 ;; callers compiled before it keep calling it
-(declaim (sb-ext:maybe-inline %dfa-eligible-p))
+(host:declaim-maybe-inline %dfa-eligible-p)
 
 (defun %dfa-eligible-p (compiled)
   "See the file header's SCOPE paragraph for why MULTILINE and
@@ -2652,7 +2646,7 @@
          ;; and not carrying its lesson across.
          (sim (let ((cached (compiled-thompson-regex-sim compiled)))
                 (if (and cached
-                         (eq cached (sb-ext:compare-and-swap
+                         (eq cached (host:compare-and-swap
                                      (compiled-thompson-regex-sim compiled)
                                      cached nil)))
                     cached
@@ -2796,27 +2790,6 @@
       (incf i))
     (values best-end best-mask)))
 
-(declaim (inline %utf8-char-at))
-
-(defun %utf8-char-at (buffer i)
-  "The character whose UTF-8 encoding starts at BUFFER[I], and its width —
-   %DECODE-UTF8-INTO's arithmetic, one character at a time."
-  (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum i))
-  (let ((b (aref buffer i)))
-    (cond ((< b #x80) (values (code-char b) 1))
-          ((< b #xE0) (values (code-char (logior (ash (logand b #x1F) 6)
-                                                 (logand (aref buffer (+ i 1)) #x3F)))
-                              2))
-          ((< b #xF0) (values (code-char (logior (ash (logand b #x0F) 12)
-                                                 (ash (logand (aref buffer (+ i 1)) #x3F) 6)
-                                                 (logand (aref buffer (+ i 2)) #x3F)))
-                              3))
-          (t (values (code-char (logior (ash (logand b #x07) 18)
-                                        (ash (logand (aref buffer (+ i 1)) #x3F) 12)
-                                        (ash (logand (aref buffer (+ i 2)) #x3F) 6)
-                                        (logand (aref buffer (+ i 3)) #x3F)))
-                     4)))))
-
 (defun %dfa-longest-prefix-octets (compiled buffer start end)
   "Span pass over UTF-8 BUFFER[START, END): (values byte-end char-count
    mask), or NIL. Decodes ONE character per DFA step — decoding the rest of
@@ -2831,7 +2804,7 @@
       (let ((mask (%dfa-accept-mask state tagged (>= i end))))
         (when (plusp mask) (setf best-end i best-chars chars best-mask mask)))
       (when (>= i end) (return))
-      (multiple-value-bind (char width) (%utf8-char-at buffer i)
+      (multiple-value-bind (char width) (%utf8-char-at buffer i end)
         (setf state (%dfa-transition compiled program state char))
         (when (eq state :dead) (return))
         (incf i width)
@@ -2841,7 +2814,7 @@
 (defmacro %dfa-walk-octets (compiled program buffer end vec from alphabet)
   "The anchored DFA's walk over the UTF-8 octets BUFFER[FROM, END), begun in
    the state whose vector VEC is: (values match-p handled-p), HANDLED-P NIL
-   when a state reached has no vector or a sequence runs past END. The
+   when a state reached has no vector. The
    loop of %DFA-MATCH-P-OCTETS, which begins it at the start state, and of
    %DFA-MATCH-P-OCTETS-FROM, which the range matcher begins where its own
    loop stopped; written once here and compiled into each, so the first
@@ -2867,12 +2840,9 @@
          (declare (type (unsigned-byte 8) b) (type fixnum width k))
          (if (< b 128)
              (setf k (aref ascii b))
-             (progn
-               (setf width (cond ((< b #xE0) 2) ((< b #xF0) 3) (t 4)))
-               ;; a sequence cut short by END: the decoder's to answer
-               (when (> (+ i width) ,end) (return (values nil nil)))
-               (setf ch (%utf8-char-at ,buffer i)
-                     k (char-class-id alphabet ch))))
+             ;; the character the decoder reads, ill-formed octets too
+             (multiple-value-bind (c w) (%utf8-char-at ,buffer i ,end)
+               (setf ch c width w k (char-class-id alphabet c))))
          (let ((next (svref v k)))
            (incf i width)
            (cond ((eq next :dead) (return (values nil t)))
@@ -2892,8 +2862,8 @@
    own code, so its class is the ASCII table's; a longer sequence is
    decoded by %UTF8-CHAR-AT and classed by CHAR-CLASS-ID. HANDLED-P is NIL,
    and the caller decodes into its scratch string as before, when the
-   start state has no vector (a cold regex, or no alphabet), a state
-   reached has none, or a sequence runs past END."
+   start state has no vector (a cold regex, or no alphabet) or a state
+   reached has none. Ill-formed octets are read as the decoder reads them."
   (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum start end))
   (let* ((program (compiled-thompson-regex-program compiled))
          (state (%dfa-start-state compiled program))
@@ -3113,7 +3083,7 @@
             (%dfa-longest-prefix-octets compiled buffer start end)
             (%nfa-longest-prefix compiled
                                  (lambda (i)
-                                   (multiple-value-bind (char width) (%utf8-char-at buffer i)
+                                   (multiple-value-bind (char width) (%utf8-char-at buffer i end)
                                      (values char (+ i width))))
                                  start end))
       (if (null byte-end)

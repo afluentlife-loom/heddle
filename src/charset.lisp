@@ -43,6 +43,182 @@
 
 (defconstant +code-point-limit+ char-code-limit)
 
+;;; A code point with no character. The standard lets CODE-CHAR answer NIL
+;;; for a code below CHAR-CODE-LIMIT: CCL 1.14 does for U+D800 to U+DFFF,
+;;; SBCL never does. Where heddle makes a character of a code it did not
+;;; read as one, it asks one of these, in standard code (plan-1009; the
+;;; census is in docs/host-layer.md).
+
+(declaim (inline %decoded-char))
+
+(defun %decoded-char (code)
+  "The character a strict UTF-8 decoder reads for CODE, decoded from 3 or 4
+   octets: its own, or U+FFFD, the replacement character, where CODE is no
+   scalar value — a surrogate (U+D800 to U+DFFF) or past U+10FFFF — or has
+   no character. The same on every implementation: SBCL has a character for
+   a surrogate, CCL none, and an encoded surrogate read as itself on SBCL
+   matched \\p{Cs} there and nowhere else (decision 2375)."
+  (or (and (or (< code #xD800) (< #xDFFF code #x110000))
+           (code-char code))
+      (code-char #xFFFD)))
+
+;;; THE UTF-8 DECODER, heddle's own, and the only one: every place heddle
+;;; reads UTF-8 octets as characters, or steps over a character's octets,
+;;; asks it (decisions 2375, 2377). It is strict: an ill-formed sequence is
+;;; never read as a character. It reads one U+FFFD for each MAXIMAL SUBPART
+;;; of one, the Unicode Standard's recommended practice (ch. 3, "U+FFFD
+;;; Substitution of Maximal Subparts"), which the WHATWG Encoding Standard's
+;;; decoder requires: the longest run that begins a well-formed sequence
+;;; (Unicode's table 3-7) and cannot be completed, or else one octet. So
+;;; ED A0 80 (an encoded surrogate) reads as three U+FFFD, C0 80 (overlong)
+;;; as two, E2 82 then "A" as one and then "A", F8 to FF and a lone
+;;; continuation octet as one each. It never signals and never reads at or
+;;; past END. Every implementation reads the same: the host's decoder is
+;;; not asked (SBCL's signals, CCL's substitutes by another rule).
+;;;
+;;; A well-formed sequence is never part of an ill-formed one's subpart (its
+;;; first octet is no continuation octet), so the octets of a character are
+;;; where they would be in well-formed text, wherever ill-formed octets
+;;; stand around them: a search for a literal's octets finds it where the
+;;; decoder reads it, unless the literal holds U+FFFD (%OCTET-SAFE-LITERAL-P).
+
+(defmacro %utf8-decode (octet i end)
+  "(values character width): the character the octets from I read as, and
+   how many they are, never reading at or past END (I below END). OCTET names
+   an operator of one argument, an index, giving the octet there: a
+   MACROLET of the caller's, so one body serves every kind of buffer."
+  (let ((iv (gensym "I")) (ev (gensym "END")) (b (gensym "B"))
+        (b1 (gensym "B1")) (b2 (gensym "B2")) (b3 (gensym "B3")))
+    `(let* ((,iv ,i) (,ev ,end) (,b (,octet ,iv)))
+       (declare (type fixnum ,iv ,ev) (type (unsigned-byte 8) ,b))
+       (flet ((next (k lo hi)
+                ;; the octet K after I when it is below END and in [LO, HI]
+                (declare (type fixnum k lo hi))
+                (and (< (+ ,iv k) ,ev)
+                     (let ((o (,octet (+ ,iv k))))
+                       (declare (type (unsigned-byte 8) o))
+                       (and (<= lo o hi) o)))))
+         (declare (inline next))
+         (cond ((< ,b #x80) (values (code-char ,b) 1))
+               ;; a continuation octet, or C0 and C1, which only overlong
+               ;; forms begin with
+               ((< ,b #xC2) (values (code-char #xFFFD) 1))
+               ((< ,b #xE0)
+                (let ((,b1 (next 1 #x80 #xBF)))
+                  (if ,b1
+                      (values (code-char (logior (ash (logand ,b #x1F) 6) (logand ,b1 #x3F))) 2)
+                      (values (code-char #xFFFD) 1))))
+               ((< ,b #xF0)
+                ;; E0 past overlong forms, ED short of the surrogates
+                (let ((,b1 (next 1 (if (= ,b #xE0) #xA0 #x80) (if (= ,b #xED) #x9F #xBF))))
+                  (if (null ,b1)
+                      (values (code-char #xFFFD) 1)
+                      (let ((,b2 (next 2 #x80 #xBF)))
+                        (if (null ,b2)
+                            (values (code-char #xFFFD) 2)
+                            (values (%decoded-char (logior (ash (logand ,b #x0F) 12)
+                                                           (ash (logand ,b1 #x3F) 6)
+                                                           (logand ,b2 #x3F)))
+                                    3))))))
+               ((< ,b #xF5)
+                ;; F0 past overlong forms, F4 short of U+110000
+                (let ((,b1 (next 1 (if (= ,b #xF0) #x90 #x80) (if (= ,b #xF4) #x8F #xBF))))
+                  (if (null ,b1)
+                      (values (code-char #xFFFD) 1)
+                      (let ((,b2 (next 2 #x80 #xBF)))
+                        (if (null ,b2)
+                            (values (code-char #xFFFD) 2)
+                            (let ((,b3 (next 3 #x80 #xBF)))
+                              (if (null ,b3)
+                                  (values (code-char #xFFFD) 3)
+                                  (values (%decoded-char (logior (ash (logand ,b #x07) 18)
+                                                                 (ash (logand ,b1 #x3F) 12)
+                                                                 (ash (logand ,b2 #x3F) 6)
+                                                                 (logand ,b3 #x3F)))
+                                          4))))))))
+               ;; F5 to FF begin nothing
+               (t (values (code-char #xFFFD) 1)))))))
+
+(declaim (inline %utf8-char-at))
+
+(defun %utf8-char-at (buffer i end)
+  "(values character width): the character the UTF-8 decoder reads at
+   BUFFER[I], a simple octet vector, and how many octets it takes, reading
+   nothing at or past END (%UTF8-DECODE). I is below END."
+  (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (type fixnum i end))
+  (macrolet ((octet (k) `(aref buffer ,k)))
+    (%utf8-decode octet i end)))
+
+(defun %utf8-char-at* (buffer i end)
+  "%UTF8-CHAR-AT for any vector of octets."
+  (declare (type vector buffer) (type fixnum i end))
+  (if (typep buffer '(simple-array (unsigned-byte 8) (*)))
+      (%utf8-char-at buffer i end)
+      (macrolet ((octet (k) `(the (unsigned-byte 8) (aref buffer ,k))))
+        (%utf8-decode octet i end))))
+
+(defun %utf8-octet-after (buffer start end chars)
+  "The index into BUFFER past the first CHARS characters the decoder reads
+   from START (not past END): a character count turned back into octets."
+  (declare (type vector buffer) (type fixnum start end chars))
+  (let ((i start))
+    (declare (type fixnum i))
+    (dotimes (k chars i)
+      (when (>= i end) (return i))
+      (incf i (the fixnum (nth-value 1 (%utf8-char-at* buffer i end)))))))
+
+(defun %utf8-char-count (buffer start from end)
+  "How many characters the decoder reads from START that begin before FROM,
+   the octets read up to END: FROM's place as a character index."
+  (declare (type vector buffer) (type fixnum start from end))
+  (let ((i start) (n 0))
+    (declare (type fixnum i n))
+    (loop while (and (< i from) (< i end))
+          do (incf i (the fixnum (nth-value 1 (%utf8-char-at* buffer i end))))
+             (incf n))
+    n))
+
+(defun %utf8-string (buffer start end)
+  "A fresh string of the characters the decoder reads in BUFFER[START, END),
+   any vector of octets: heddle's OCTETS-TO-STRING, the same on every
+   implementation and for every backend. Two passes, the first counting,
+   so the string is made once at its length; a simple octet vector is read
+   with its type known and the decoder inline."
+  (declare (type vector buffer) (type fixnum start end))
+  (macrolet ((decode (char-at)
+               `(let ((n 0) (i start))
+                  (declare (type fixnum n i))
+                  (loop while (< i end)
+                        do (if (< (aref buffer i) #x80)
+                               (incf i)
+                               (incf i (the fixnum (nth-value 1 (,char-at buffer i end)))))
+                           (incf n))
+                  (let ((string (make-string n)))
+                    (setf i start)
+                    (dotimes (k n string)
+                      (let ((b (aref buffer i)))
+                        (if (< b #x80)
+                            (progn (setf (schar string k) (code-char b)) (incf i))
+                            (multiple-value-bind (char width) (,char-at buffer i end)
+                              (setf (schar string k) char)
+                              (incf i (the fixnum width))))))))))
+    (if (typep buffer '(simple-array (unsigned-byte 8) (*)))
+        (let ((buffer buffer))
+          (declare (type (simple-array (unsigned-byte 8) (*)) buffer) (optimize speed))
+          (decode %utf8-char-at))
+        (decode %utf8-char-at*))))
+
+(defun %octet-safe-literal-p (literal)
+  "Whether a search for LITERAL's UTF-8 octets finds it wherever the decoder
+   reads it: unless it holds U+FFFD, which ill-formed octets read as too."
+  (not (find (code-char #xFFFD) literal)))
+
+(defun %first-char-from (code)
+  "The character of the first code point at or after CODE that has one, or
+   NIL past the last: CODE's own on SBCL; on CCL, from a surrogate, U+E000."
+  (loop for c from code below +code-point-limit+
+        thereis (code-char c)))
+
 ;;; -------------------------------------------------------------------
 ;;; Charsets: (simple-array fixnum (*)) of lo0 hi0 lo1 hi1 …, inclusive,
 ;;; sorted and disjoint (and not adjacent: [a,b] [b+1,c] is one range).
@@ -103,7 +279,9 @@
    construction, and about 10-40 ms. For a dialect's nodes, once per image."
   (let ((pairs '()) (start nil))
     (dotimes (code +code-point-limit+)
-      (let ((in (funcall predicate (code-char code))))
+      ;; a code point with no character (a surrogate, on CCL) is in no set
+      (let* ((char (code-char code))
+             (in (and char (funcall predicate char))))
         (cond ((and in (null start)) (setf start code))
               ((and (not in) start) (push (cons start (1- code)) pairs) (setf start nil)))))
     (when start (push (cons start (1- +code-point-limit+)) pairs))
@@ -118,7 +296,7 @@
    code points C with FOLD(C) = it and FOLD(C) /= C — the few hundred
    characters a fold moves. Built once per fold, by scanning every code point.")
 
-(defvar *fold-tables-lock* (sb-thread:make-mutex :name "heddle fold tables"))
+(defvar *fold-tables-lock* (host:make-mutex :name "heddle fold tables"))
 
 (defvar *case-fold-provider* nil
   "The XPath dialect's case fold, handed in by its caller. NIL: heddle's
@@ -132,7 +310,7 @@
    from the run's table, first use and warm, with nothing of heddle's
    wrapped.")
 
-(defvar *provided-fold-tables* (make-hash-table :test 'eq :weakness :key :synchronized t)
+(defvar *provided-fold-tables* (host:make-hash-table* :test 'eq :weakness :key :synchronized t)
   "A provider's fold table -> its preimages (as *FOLD-TABLES* holds them),
    built from the table's rows, no scan of the code space.")
 
@@ -152,11 +330,14 @@
                                rows)
                       table))))
         (or (cdr (assoc fold *fold-tables*))
-            (sb-thread:with-mutex (*fold-tables-lock*)
+            (host:with-mutex (*fold-tables-lock*)
               (or (cdr (assoc fold *fold-tables*))
                   (let ((table (make-hash-table)))
                     (dotimes (code +code-point-limit+)
-                      (let ((f (char-code (funcall fold (code-char code)))))
+                      ;; a code point with no character (a surrogate, on
+                      ;; CCL) folds to itself
+                      (let* ((char (code-char code))
+                             (f (if char (char-code (funcall fold char)) code)))
                         (unless (= f code) (push code (gethash f table)))))
                     (push (cons fold table) *fold-tables*)
                     table)))))))
@@ -371,7 +552,7 @@
             (loop while (and (< (1+ i) (length starts)) (<= (aref starts (1+ i)) code))
                   do (incf i))
             (setf (aref octets code) (aref classes i)))
-          (sb-thread:barrier (:write))
+          (host:barrier (:write))
           (setf (alpha-low alphabet) octets)))))
 
 (defun %alphabet-block-class (alphabet code)
@@ -385,7 +566,7 @@
   (let* ((blocks (or (alpha-blocks alphabet)
                      (let ((fresh (make-array (ceiling +code-point-limit+ 256) :initial-element nil)))
                        ;; two threads may both make one: the first is kept
-                       (sb-ext:compare-and-swap (alpha-blocks alphabet) nil fresh)
+                       (host:compare-and-swap (alpha-blocks alphabet) nil fresh)
                        (alpha-blocks alphabet))))
          (block (ash code -8))
          (base (ash block 8))
@@ -408,7 +589,7 @@
           (t
            ;; filled before it is seen: a reader that finds the octets
            ;; finds them whole
-           (sb-thread:barrier (:write))
+           (host:barrier (:write))
            (setf (svref blocks block) entry)
            (if (typep entry 'fixnum) entry (aref entry (logand code 255)))))))
 

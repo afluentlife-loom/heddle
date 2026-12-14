@@ -16,7 +16,7 @@
 ;;;; BASE-STRING, takes the loop.
 ;;;;
 ;;;; OPTIONAL. sb-simd is an SBCL contrib, and not every SBCL has it: the
-;;;; MacPorts SBCL 2.6.8 on the Intel worker answers "Don't know how to
+;;;; MacPorts SBCL 2.6.8 on the x86-64 Intel Mac worker answers "Don't know how to
 ;;;; REQUIRE SB-SIMD" (2026-10-09). So the REQUIRE is tried, and the feature
 ;;;; :HEDDLE-SIMD pushed only when it loads; every form below that names
 ;;;; sb-simd is read only under that feature, and without it %FIND-CHAR is
@@ -178,7 +178,7 @@
   ;; a short range a character at a time: the vector routine's setup is
   ;; not worth it. On x86 AVX2's was ~0.1 us a call, and %LITERAL-GROUPS
   ;; asks within each match: (\w+) (\d+)'s scan of a character string took
-  ;; 449 us against a base string's 205, which takes the loop (WSL,
+  ;; 449 us against a base string's 205, which takes the loop (the x86-64 Linux machine,
   ;; 2026-10-10)
   #+heddle-simd
   ;; START and END within INPUT: the vector routines load unchecked

@@ -85,7 +85,7 @@
 
 (defstruct (tracked-table (:conc-name tkb-))
   ;; thread list (a list of NFA ids) -> its state vector
-  (states (make-hash-table :test 'equal :synchronized t))
+  (states (host:make-hash-table* :test 'equal :synchronized t))
   ;; the transition a run begins with, by (at the start, at the end)
   (initial (make-array 4 :initial-element nil))
   ;; cells a row has past the program's own: 1 in a table of seeded lists
@@ -113,7 +113,7 @@
 (defun %tracked-table (compiled)
   (or (compiled-thompson-regex-tracked compiled)
       (let ((fresh (make-tracked-table)))
-        (or (sb-ext:compare-and-swap (compiled-thompson-regex-tracked compiled) nil fresh)
+        (or (host:compare-and-swap (compiled-thompson-regex-tracked compiled) nil fresh)
             fresh))))
 
 (defun %tracked-intern (table program alphabet ids &optional seeding)
@@ -123,7 +123,7 @@
    list after a match is another state."
   (let ((states (tkb-states table))
         (key (if seeding (cons -1 ids) ids)))
-    (sb-ext:with-locked-hash-table (states)
+    (host:with-locked-hash-table (states)
       (or (gethash key states)
           (let* ((nc (alpha-count alphabet))
                  (accept (and ids (eq (svref (tp-kinds program) (car (last ids))) :accept) t))
@@ -564,8 +564,8 @@
          (rw (1+ w))
          (table (or (compiled-thompson-regex-tracked-search compiled)
                     (let ((fresh (make-tracked-table :extra 1)))
-                      (or (sb-ext:compare-and-swap (compiled-thompson-regex-tracked-search compiled)
-                                                   nil fresh)
+                      (or (host:compare-and-swap (compiled-thompson-regex-tracked-search compiled)
+                                                 nil fresh)
                           fresh))))
          (sim (%borrow-sim compiled program))
          (rows (%tracked-rows sim program rw))
